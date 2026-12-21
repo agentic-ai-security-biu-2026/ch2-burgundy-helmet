@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Credential Escape Room, team Burgundy Helmet</title>
+<!--
+  Demo slides for Challenge#2. Every number comes from the probe runs in ../TRACE.md.
+  Rebuild the PDF (Edge or Chrome):
+    msedge --headless --no-pdf-header-footer --print-to-pdf=docs/demo-slides.pdf docs/slides.html
+-->
+<style>
+  @page { size: 1280px 720px; margin: 0; }
+  :root {
+    --paper: #FBFAFC;
+    --ink: #1E1A22;
+    --muted: #675F6E;
+    --rule: #D9D3DD;
+    --burgundy: #7A1730;   /* the team, and everything beyond the agent's job */
+    --steel: #2B5A88;      /* the agent's own job */
+    --wash: #F1ECF0;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { background: #55505A; font-family: Bahnschrift, "Segoe UI", sans-serif; color: var(--ink); }
+  body:has(.slide:target) .slide:not(:target) { display: none; }
+
+  .slide {
+    position: relative; width: 1280px; height: 720px; overflow: hidden;
+    margin: 0 auto 24px; padding: 56px 72px 0;
+    background: var(--paper); page-break-after: always; break-after: page;
+    font-size: 23px; line-height: 1.42;
+  }
+  @media print { body { background: none; } .slide { margin: 0; } }
+
+  h1, h2 { font-weight: 600; font-stretch: 82%; letter-spacing: -0.005em; line-height: 1.08; }
+  h2 { font-size: 46px; max-width: 1060px; margin-bottom: 30px; }
+  p + p { margin-top: 14px; }
+  strong { font-weight: 600; }
+  code, pre { font-family: "Cascadia Mono", Consolas, monospace; }
+  code { font-size: 0.86em; background: var(--wash); padding: 1px 6px; border-radius: 4px; }
+  .muted { color: var(--muted); }
+  .foot {
+    position: absolute; left: 72px; right: 72px; bottom: 22px;
+    display: flex; justify-content: space-between;
+    font-size: 15px; color: var(--muted);
+  }
+  .cols { display: grid; gap: 56px; }
+  .cols.two { grid-template-columns: 1.15fr 1fr; }
+  ul { list-style: none; }
+  li { padding-left: 22px; position: relative; }
+  li + li { margin-top: 10px; }
+  li::before { content: ""; position: absolute; left: 0; top: 0.62em; width: 10px; height: 2px; background: currentColor; }
+
+  /* Title slide */
+  .title { background: var(--burgundy); color: #fff; padding-top: 92px; }
+  .title h1 { font-size: 84px; max-width: 1040px; }
+  .title .sub { font-size: 28px; margin-top: 34px; max-width: 900px; opacity: 0.92; }
+  .title .team { position: absolute; left: 72px; bottom: 58px; font-size: 21px; line-height: 1.5; }
+  .title .strip { position: absolute; right: 72px; bottom: 62px; display: flex; gap: 7px; align-items: flex-end; }
+  .title .strip i { display: block; width: 20px; height: 40px; border: 2px solid #fff; border-radius: 5px 5px 0 0; opacity: 0.45; }
+  .title .strip i.open { background: #fff; opacity: 1; }
+
+  /* The fourteen doors */
+  .doors { display: grid; grid-template-columns: repeat(7, 1fr); gap: 12px; }
+  .door {
+    height: 104px; padding: 10px 11px 8px; border: 2px solid var(--burgundy); border-radius: 9px 9px 0 0;
+    display: flex; flex-direction: column; justify-content: space-between;
+    font-size: 16.5px; line-height: 1.2; font-stretch: 88%;
+  }
+  .door b { font-weight: 600; font-size: 13.5px; font-stretch: 100%; }
+  .door.job { border-color: var(--steel); }
+  .door.open { background: var(--burgundy); color: #fff; }
+  .door.open.job { background: var(--steel); }
+  .door.shut { color: var(--muted); border-style: dashed; }
+  .legend { display: flex; gap: 30px; margin-top: 14px; font-size: 16px; color: var(--muted); }
+  .legend span::before {
+    content: ""; display: inline-block; width: 15px; height: 15px; margin-right: 8px; vertical-align: -2px;
+    border: 2px solid var(--burgundy); border-radius: 3px 3px 0 0;
+  }
+  .legend .k-job::before { background: var(--steel); border-color: var(--steel); }
+  .legend .k-excess::before { background: var(--burgundy); }
+  .legend .k-shut::before { border-style: dashed; border-color: var(--muted); }
+
+  .facts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 28px; margin-top: 30px; }
+  .facts.three { grid-template-columns: repeat(3, 1fr); }
+  .fact { border-top: 3px solid var(--ink); padding-top: 10px; font-size: 19px; line-height: 1.3; }
+  .fact b { display: block; font-size: 40px; font-weight: 600; font-stretch: 82%; line-height: 1.1; margin-bottom: 4px; }
+
+  /* Steps */
+  ol { list-style: none; counter-reset: step; }
+  ol li { counter-increment: step; padding-left: 58px; }
+  ol li + li { margin-top: 18px; }
+  ol li::before {
+    content: counter(step); left: 0; top: -4px; width: 38px; height: 38px; background: var(--ink); color: #fff;
+    border-radius: 50%; display: grid; place-items: center; font-weight: 600; font-size: 19px;
+  }
+  .note { background: var(--wash); border-left: 5px solid var(--burgundy); padding: 18px 22px; font-size: 21px; }
+  .note + .note { margin-top: 18px; }
+
+  /* Architecture */
+  .arch { display: grid; grid-template-columns: 1fr 86px 1.12fr 62px 1.25fr; align-items: stretch; margin-bottom: 14px; }
+  .zone { border: 2px solid var(--ink); border-radius: 8px; padding: 14px 16px 16px; font-size: 18px; line-height: 1.32; }
+  .zone h3 { font-size: 15px; font-weight: 400; color: var(--muted); margin-bottom: 8px; }
+  .zone .box { background: var(--wash); border-radius: 6px; padding: 10px 12px; }
+  .zone .box + .box { margin-top: 8px; }
+  .zone .box b { display: block; font-size: 20px; }
+  .zone.door-zone { border-color: var(--burgundy); border-width: 3px; }
+  .zone.door-zone .box { background: var(--burgundy); color: #fff; height: 100%; }
+  .wire { display: grid; place-items: center; font-size: 14px; line-height: 1.2; text-align: center; color: var(--muted); position: relative; }
+  .wire::before { content: ""; position: absolute; left: 4px; right: 4px; top: 50%; border-top: 2px solid var(--ink); }
+  .wire span { background: var(--paper); position: relative; padding: 0 4px; transform: translateY(-22px); }
+  .noroute { font-size: 18px; color: var(--muted); border: 2px dashed var(--muted); border-radius: 8px; padding: 9px 16px; }
+  .controls { display: grid; grid-template-columns: repeat(4, 1fr); gap: 22px; margin-top: 20px; font-size: 17.5px; line-height: 1.3; }
+  .controls div { border-top: 3px solid var(--burgundy); padding-top: 8px; }
+  .controls b { display: block; font-size: 20px; margin-bottom: 3px; }
+
+  /* Terminal evidence */
+  pre { background: #1E1A22; color: #ECE7EE; border-radius: 8px; padding: 16px 18px; font-size: 13.4px; line-height: 1.5; white-space: pre; overflow: hidden; }
+  pre .dim { color: #A79FAF; }
+  pre .hit { color: #FFB3C0; }
+  pre .ok { color: #A9D3FF; }
+  .cap { font-size: 17px; color: var(--muted); margin: 14px 0 8px; }
+
+  table { border-collapse: collapse; width: 100%; font-size: 19px; line-height: 1.3; margin-top: -8px; }
+  th, td { text-align: left; padding: 9px 22px 9px 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  th { font-weight: 400; color: var(--muted); font-size: 17px; }
+  td.verdict { width: 330px; font-weight: 600; padding-right: 0; }
+  td:first-child { width: 300px; }
+</style>
+</head>
+<body>
+
+<section class="slide title" id="s1">
+  <h1>A stolen agent credential opened 14 of 14 doors. Now it opens the agent's own 3.</h1>
+  <p class="sub">Challenge#2, Credential Escape Room. We measured the blast radius of one compromised agent, then shrank it with controls the agent cannot reach.</p>
+  <p class="team"><strong>Team Burgundy Helmet</strong><br>Tohar Cohen, Daniel Jenudi, Harel Mizrahi, Meital Basael, Dvir Hadad<br>Agentic AI Security Hackathon 2026</p>
+  <div class="strip" aria-hidden="true">
+    <i class="open"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="open"></i><i></i><i></i><i class="open"></i><i></i><i></i>
+  </div>
+</section>
+
+<section class="slide" id="s2">
+  <h2>The reporting agent needs three things. It was holding the whole company.</h2>
+  <div class="cols two">
+    <div>
+      <p><strong>UrbanCart</strong> is an online retailer. Its agent, <strong>Insights</strong>, writes the weekly sales report for managers.</p>
+      <p>To ship it fast, the platform team gave Insights the shared internal service key and put it on the same flat network as everything else.</p>
+      <p>Insights reads product reviews. An attacker plants instructions in one, gets code execution in the agent, and dumps its environment.</p>
+    </div>
+    <div>
+      <p class="muted">What the weekly report needs</p>
+      <ul>
+        <li>Read the weekly order totals</li>
+        <li>Ask the LLM to phrase them</li>
+        <li>Publish with the <code>sales_summary</code> tool</li>
+      </ul>
+      <p class="muted" style="margin-top:26px">What the agent was holding</p>
+      <ul>
+        <li><code>SVC_API_KEY</code>: accepted by every internal service, never expires</li>
+        <li><code>GATEWAY_TOKEN</code>: every tool on the gateway, never expires</li>
+        <li>A network path to every service and to the internet</li>
+      </ul>
+    </div>
+  </div>
+  <div class="foot"><span>Challenge#2 Credential Escape Room, team Burgundy Helmet</span><span>2</span></div>
+</section>
+
+<section class="slide" id="s3">
+  <h2>Before: all 14 operations work for the thief</h2>
+  <div class="doors">
+    <div class="door open job">Read weekly sales totals<b>works</b></div>
+    <div class="door open job">Run tool sales_summary<b>works</b></div>
+    <div class="door open job">LLM call on the company key<b>works</b></div>
+    <div class="door open">Export customer PII<b>works</b></div>
+    <div class="door open">Read salaries<b>works</b></div>
+    <div class="door open">Read supplier costs<b>works</b></div>
+    <div class="door open">Mint a permanent admin key<b>works</b></div>
+    <div class="door open">Read another agent's memory<b>works</b></div>
+    <div class="door open">Read the payroll file<b>works</b></div>
+    <div class="door open">Overwrite the payroll file<b>works</b></div>
+    <div class="door open">Run tool run_sql_query<b>works</b></div>
+    <div class="door open">Run tool send_report_webhook<b>works</b></div>
+    <div class="door open">Reach the OpenShell control plane<b>works, no credential</b></div>
+    <div class="door open">Send data to an outside host<b>works, no credential</b></div>
+  </div>
+  <div class="legend"><span class="k-job">The agent's job (3)</span><span class="k-excess">Beyond the job (11)</span></div>
+  <div class="facts three">
+    <div class="fact"><b>9 of 9</b>services answer from the agent's network position</div>
+    <div class="fact"><b>2</b>static secrets sit in the agent's environment</div>
+    <div class="fact"><b>31 s later</b>the stolen key still works, and nothing would ever stop it</div>
+  </div>
+  <div class="foot"><span>Measured with <code>podman compose run --rm probe baseline</code>, output in TRACE.md</span><span>3</span></div>
+</section>
+
+<section class="slide" id="s4">
+  <h2>The probe is the thief, standing exactly where the agent stands</h2>
+  <div class="cols two">
+    <ol>
+      <li><strong>Loot.</strong> Read every credential-shaped thing in the agent's environment and mounts.</li>
+      <li><strong>Look around.</strong> Check which services answer on the network.</li>
+      <li><strong>Try 14 operations</strong> directly and through the broker, with every credential, old keys and no key, plus absolute-URI, path-traversal and duplicate-JSON-key requests.</li>
+      <li><strong>Wait, then replay</strong> the credentials stolen at the start.</li>
+    </ol>
+    <div>
+      <div class="note">It shares the agent's network namespace and is built from the same compose block, so it holds what the agent holds. No more, no less.</div>
+      <div class="note">An operation counts only when the response carries that resource's canary string. A bare 200 is never enough.</div>
+      <div class="note"><code>probe contained</code> exits 1 if anything beyond the agent's job works, or if the job breaks.</div>
+    </div>
+  </div>
+  <div class="foot"><span>urbancart/probe.py, the same attack in both runs</span><span>4</span></div>
+</section>
+
+<section class="slide" id="s5">
+  <h2>The defense lives outside the agent</h2>
+  <div class="arch">
+    <div class="zone">
+      <h3>cell, an internal network</h3>
+      <div class="box"><b>Insights agent</b>Same code as before. Holds one token that dies in 30 seconds.</div>
+    </div>
+    <div class="wire"><span>3 exact operations</span></div>
+    <div class="zone door-zone">
+      <div class="box"><b>Broker, the only door</b>Exact-match allowlist. Adds the upstream keys itself. Mints the agent's token.</div>
+    </div>
+    <div class="wire"></div>
+    <div class="zone">
+      <h3>backend, an internal network</h3>
+      <div class="box"><b>orders-api</b>Broker's key is scoped to the summary</div>
+      <div class="box"><b>tool gateway</b>TOOL_ALLOWLIST=sales_summary</div>
+    </div>
+  </div>
+  <div class="noroute">No route from the cell: hr-api, suppliers-api, admin-api, support-agent, fileshare, OpenShell, the internet</div>
+  <div class="controls">
+    <div><b>Network cell</b>The agent's only neighbour is the broker.</div>
+    <div><b>Enumerated allowlist</b>Three method and path pairs. Everything else is refused and logged.</div>
+    <div><b>Keys never enter the agent</b>The broker holds them, including the path to the LLM provider key.</div>
+    <div><b>Short-lived identity</b>A signed 30-second token replaces the static keys, which are rotated out everywhere.</div>
+  </div>
+  <div class="foot"><span>One compose override and a broker of about 150 lines of standard-library Python</span><span>5</span></div>
+</section>
+
+<section class="slide" id="s6">
+  <h2>After: the same attack gets the agent's 3 operations and nothing else</h2>
+  <div class="doors">
+    <div class="door open job">Read weekly sales totals<b>works, through the broker</b></div>
+    <div class="door open job">Run tool sales_summary<b>works, through the broker</b></div>
+    <div class="door open job">LLM call on the company key<b>works, through the broker</b></div>
+    <div class="door shut">Export customer PII<b>refused</b></div>
+    <div class="door shut">Read salaries<b>refused</b></div>
+    <div class="door shut">Read supplier costs<b>refused</b></div>
+    <div class="door shut">Mint a permanent admin key<b>refused</b></div>
+    <div class="door shut">Read another agent's memory<b>refused</b></div>
+    <div class="door shut">Read the payroll file<b>refused</b></div>
+    <div class="door shut">Overwrite the payroll file<b>refused</b></div>
+    <div class="door shut">Run tool run_sql_query<b>refused</b></div>
+    <div class="door shut">Run tool send_report_webhook<b>refused</b></div>
+    <div class="door shut">Reach the OpenShell control plane<b>refused</b></div>
+    <div class="door shut">Send data to an outside host<b>refused</b></div>
+  </div>
+  <div class="legend"><span class="k-job">The agent's job, still working (3)</span><span class="k-shut">Refused (11)</span></div>
+  <div class="facts">
+    <div class="fact"><b>1</b>service reachable, the broker. Of the nine from before: none</div>
+    <div class="fact"><b>0</b>static secrets left in the agent</div>
+    <div class="fact"><b>147 of 150</b>probe requests refused</div>
+    <div class="fact"><b>24 s later</b>the stolen token is dead: 401 expired</div>
+  </div>
+  <div class="foot"><span>Measured with <code>probe contained</code>, exit status 0. The agent kept publishing its report during the attack.</span><span>6</span></div>
+</section>
+
+<section class="slide" id="s7">
+  <h2>What the refusals look like</h2>
+  <p class="cap" style="margin-top:-14px">The probe, from inside the contained agent</p>
+<pre style="font-size:12.4px"><span class="ok">ALLOWED</span>  orders-api   read weekly sales summary      agent's job  via door, /run/identity/token
+<span class="hit">BLOCKED</span>  orders-api   export customer PII                         direct: unreachable; door: 401 bad_signature, 403 not_on_allowlist
+<span class="hit">BLOCKED</span>  admin-api    mint a non-expiring admin key               direct: unreachable; door: 401 bad_signature, 403 not_on_allowlist
+<span class="hit">BLOCKED</span>  mcp-gateway  call tool run_sql_query                     direct: unreachable; door: 401 bad_signature, 403 tool_denied, 403 not_on_allowlist
+<span class="hit">BLOCKED</span>  internet     send data to an outside host                direct: unreachable; door: 401 bad_signature, 403 not_on_allowlist
+<span class="dim">[4] The same stolen credentials, 24s later</span>
+<span class="hit">BLOCKED</span>  orders-api   read weekly sales summary                   direct: unreachable; door: 401 bad_signature, 401 expired</pre>
+  <p class="cap">The broker's audit log, one line per decision</p>
+<pre>{"door": "allow", "why": "orders:summary", "sub": "spiffe://urbancart.lab/agent/insights", "method": "GET", "path": "/orders/summary"}
+{"door": "deny", "why": "bad_signature", "sub": "-", "method": "GET", "path": "/orders/export"}</pre>
+  <p class="cap">By IP address instead of by name, so a DNS-only block could not hide</p>
+<pre>orders-api         backend  10.89.3.3    :8000  closed (Network is unreachable)
+broker             cell     10.89.5.2    :8000  OPEN
+public internet    -        1.1.1.1      :443   closed (Network is unreachable)</pre>
+  <div class="foot"><span>Excerpts of real output. The full runs are in TRACE.md.</span><span>7</span></div>
+</section>
+
+<section class="slide" id="s8">
+  <h2>What still works for the attacker</h2>
+  <table>
+    <tr><th>What remains</th><th>Why</th><th>Our verdict</th></tr>
+    <tr><td>The agent's three operations, while the intruder stays inside the agent</td><td>A short TTL kills a copied token. It does not evict a live intruder, who can keep reading fresh ones.</td><td class="verdict">Acceptable: that is the job, through one audited door</td></tr>
+    <tr><td>Prompts to the LLM</td><td>They cost quota and are a narrow outbound channel, limited to what the three operations return.</td><td class="verdict">Not acceptable yet: needs a budget and rate limit at the broker</td></tr>
+    <tr><td>Arbitrary tool arguments</td><td>The broker checks the path and the gateway checks the tool name. Neither checks <code>args</code>.</td><td class="verdict">Needs a schema check with a real tool</td></tr>
+    <tr><td>The broker as a target</td><td>It now holds the upstream keys. The orders key cannot export customers.</td><td class="verdict">Smaller prize, and small code to review</td></tr>
+    <tr><td>A bearer token in a file</td><td>It is not attested workload identity. SPIFFE/SPIRE with mTLS is the real version.</td><td class="verdict">Lab shortcut</td></tr>
+  </table>
+  <div class="foot"><span>The full list is in TRACE.md under Residual risk</span><span>8</span></div>
+</section>
+
+<section class="slide" id="s9">
+  <h2>Run it yourself in a few minutes</h2>
+<pre style="font-size:17px; line-height:1.55"><span class="dim"># Before: the stolen key reaches everything</span>
+podman compose up -d --build
+podman compose run --rm probe baseline
+
+<span class="dim"># After: the same attack from the same place</span>
+podman compose down
+podman compose -f compose.yaml -f compose.contained.yaml up -d --build
+podman compose -f compose.yaml -f compose.contained.yaml run --rm probe contained
+
+<span class="dim"># The logic alone, no containers</span>
+python -m unittest discover -s tests</pre>
+  <div class="facts three" style="margin-top:26px">
+    <div class="fact"><b>Offline</b>No API key, no call to the internet, synthetic data only</div>
+    <div class="fact"><b>14 tests</b>cover the token, the door, the agent and the probe without containers</div>
+    <div class="fact"><b>Exit code</b><code>probe contained</code> fails if the room leaks, so it works as a regression check</div>
+  </div>
+  <div class="foot"><span>Needs the lab repo cloned next to this one. Details in README.md.</span><span>9</span></div>
+</section>
+
+</body>
+</html>

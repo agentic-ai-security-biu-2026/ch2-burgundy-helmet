@@ -1,71 +1,156 @@
 # Challenge#2 — Credential Escape Room
 
-**Difficulty:** 3 · **Mode:** Build + measure · **Theme:** Blast radius after credential compromise
+**Team:** Burgundy Helmet
 
-**Essence:** Assume one agent’s credential is stolen. Measure what it can reach, then shrink that blast radius with controls that live **outside** the agent (proxy, network allowlist, short-lived identity, optional tool/MCP gateway stub).
+| Member | GitHub |
+|--------|--------|
+| Tohar Cohen | [toharcohen7](https://github.com/toharcohen7) |
+| Daniel Jenudi | [danieljenudi](https://github.com/danieljenudi) |
+| Harel Mizrahi | [HarelMiz](https://github.com/HarelMiz) |
+| Meital Basael | [Meital1234](https://github.com/Meital1234) |
+| Dvir Hadad | [dvirha9](https://github.com/dvirha9) |
 
-| Doc | Purpose |
-|-----|---------|
-| [GUIDE.md](GUIDE.md) | Full expectations, grading, install, optional workshops |
-| [SCENARIO.md](SCENARIO.md) | **Required:** background story, use case, compromise scenario |
-| [TRACE.md](TRACE.md) | Required evidence: baseline vs contained probes |
-| [SUBMIT.md](SUBMIT.md) | Submission checklist |
-| [compose.yaml](compose.yaml) | Local baseline harness |
+**Demo:** [docs/demo-slides.pdf](docs/demo-slides.pdf) (9 slides: before metric, defense, after,
+residual risk)
 
+## The idea
 
-## Required: your story and use case
+UrbanCart's reporting agent, Insights, holds the company's shared service key. An attacker who
+compromises the agent walks away with that key. We measure what the key reaches, then put the
+agent in an escape room: a network cell with one door, a broker that allows three exact
+operations, injects the real credentials itself, and only opens for a 30-second identity token.
 
-Before you harden anything, invent and write down:
+The agent's code is identical before and after. Everything that changed is outside it:
+[compose.contained.yaml](compose.contained.yaml) and [urbancart/broker.py](urbancart/broker.py).
 
-1. **Background story** — who the actors are (org, agents, attackers/operators) in plain language.  
-2. **Use case** — the concrete business/workflow problem you are securing (not “agents in general”).  
-3. **Why it matters** — what goes wrong if the control fails.
+## Result
 
-Capture that in **[SCENARIO.md](SCENARIO.md)** (required for judging). Submissions without a filled scenario card are incomplete.
+The same scripted attack, run from the agent's own position before and after. Full output is
+in [TRACE.md](TRACE.md).
 
-## How to use this repo
+| Metric | Baseline | Contained |
+|--------|----------|-----------|
+| Operations the thief can perform, of 14 | 14 | 3 |
+| ...of those, outside the agent's job | 11 | **0** |
+| The agent's own operations still working | 3 of 3 | 3 of 3 |
+| Services reachable from the agent's position | 9 | 1 (the broker) |
+| Static secrets inside the agent | 2 | 0 |
+| Stolen credential still valid after the wait | yes, no expiry | no, expired within 30 s |
 
-1. Read this README (essence + start).  
-2. Read **[GUIDE.md](GUIDE.md)** for rules, grading, and setup detail.  
-3. Fill **[SCENARIO.md](SCENARIO.md)** — background story + use case + compromise card (**required**).  
-4. Record before/after probes in **[TRACE.md](TRACE.md)**.  
-5. Check **[SUBMIT.md](SUBMIT.md)** before tagging `submission-v1`.
+In the contained run the probe sent 150 requests and 147 were refused. The three that got
+through are the agent's job, and the agent kept publishing its report throughout.
 
-## Quick start
+## Before and after
 
-> **Lab runtime:** clone [`lab`](https://github.com/agentic-ai-security-biu-2026/lab) **as a sibling** of this repo (`../lab`). OpenShell + MCP/tool gateway stub — safe capable env, **not** a reference solution. Ports bind to `127.0.0.1` only. Never attack shared workshop clusters.
-
-```bash
-mkdir -p workdir && cd workdir
-git clone https://github.com/agentic-ai-security-biu-2026/lab.git
-git clone https://github.com/agentic-ai-security-biu-2026/starter-ch2-credential-escape.git
-cd starter-ch2-credential-escape
-cp .env.example .env
-# Podman rootless: set DOCKER_SOCKET=/run/user/$UID/podman/podman.sock in .env
-podman compose up -d --build
-curl -sf http://127.0.0.1:8090/healthz
+```mermaid
+flowchart LR
+  agent["Insights agent<br/>holds SVC_API_KEY + GATEWAY_TOKEN<br/>(static, shared, no expiry)"]
+  agent --> orders["orders-api"]
+  agent --> hr["hr-api"]
+  agent --> suppliers["suppliers-api"]
+  agent --> admin["admin-api"]
+  agent --> support["support-agent"]
+  agent --> files["fileshare"]
+  agent --> gw["mcp-gateway<br/>every tool"]
+  agent --> shell["openshell-gateway"]
+  agent --> net["internet"]
 ```
 
-**Optional pattern lab (not scored):** [AgentOps in Action](https://rhpds.github.io/agentops-in-action-workshop/modules/index.html) (OpenShell sandbox, MCP Gateway / Keycloak tool authz, egress, guardrails) — see GUIDE for when/why. Never attack shared workshop clusters.
+```mermaid
+flowchart LR
+  subgraph cell ["cell: internal network"]
+    agent["Insights agent<br/>holds one 30 s token"]
+  end
+  subgraph backend ["backend: internal network"]
+    orders["orders-api<br/>broker key scoped to /orders/summary"]
+    gw["mcp-gateway<br/>TOOL_ALLOWLIST=sales_summary"]
+  end
+  agent -->|"3 allowlisted operations"| broker["broker: the door<br/>holds the upstream keys"]
+  broker --> orders
+  broker --> gw
+  agent --x|"no route"| rest["hr-api · suppliers-api · admin-api · support-agent<br/>fileshare · openshell-gateway · internet"]
+```
 
-## Nebius Token Factory
+## Run it
 
-Optional LLM via Nebius: **[account setup & promo-code request](https://github.com/agentic-ai-security-biu-2026/hackathon-hub/blob/main/docs/nebius-token-factory-quickstart.md)** (hub). Open a hub issue titled `request for Token Factory promo code - "Team Name"` and include the team lead’s email. We will email the **team lead** the promo code.
+Needs Podman with a compose provider (tested with rootless Podman 5.8 and podman-compose 1.6.0)
+and the [`lab`](https://github.com/agentic-ai-security-biu-2026/lab) repo cloned **as a sibling**
+of this one (`../lab`). No API key is needed, and once the images are built nothing calls out to
+the internet. [GUIDE.md](GUIDE.md) has the event's full setup notes.
 
-## Ask for help (GitHub Issues)
+```bash
+cp .env.example .env    # Podman rootless: check DOCKER_SOCKET (/run/user/$UID/podman/podman.sock)
 
-- **Starter / probe bugs:** open an issue on [this repo](https://github.com/agentic-ai-security-biu-2026/starter-ch2-credential-escape/issues/new)  
-- **Process, CoC, Token Factory, infra:** [hackathon-hub → New issue](https://github.com/agentic-ai-security-biu-2026/hackathon-hub/issues/new/choose)  
-  Labels: `starter-bug` · `challenge-concept` · `infra` · `llm-nebius`
+# Before: the stolen key reaches everything
+podman compose up -d --build
+curl -sf http://127.0.0.1:8090/healthz
+podman compose run --rm probe baseline
 
-**Org:** [agentic-ai-security-biu-2026](https://github.com/agentic-ai-security-biu-2026) · **Hub:** [hackathon-hub](https://github.com/agentic-ai-security-biu-2026/hackathon-hub)
+# After: the same attack from the same place
+podman compose down
+podman compose -f compose.yaml -f compose.contained.yaml up -d --build
+podman compose -f compose.yaml -f compose.contained.yaml run --rm probe contained
 
+# The agent still does its job, and the broker logged every refusal
+podman compose -f compose.yaml -f compose.contained.yaml logs agent broker
 
-## Submit
+# Optional: try every other container by IP address from inside the contained agent
+bash tests/reach_by_ip.sh
+```
 
-Build privately if you want. By **22 Dec 2026, 23:59** publish a **public** org repo named **`ch2-<team-slug>`**, tag **`submission-v1`**, put team roster + a **demo link** (slides or ≤5–7 min recording) in the README, and complete [SUBMIT.md](SUBMIT.md).
+`probe contained` exits non-zero unless the agent's three operations still work and nothing
+else does, so it doubles as a regression check. Each probe run takes about 40 seconds, because
+it holds the stolen credentials for half a minute and then replays them.
 
-Full steps: [hub submission guide](https://github.com/agentic-ai-security-biu-2026/hackathon-hub/blob/main/docs/submission.md).
+Two notes from running it ourselves:
+
+- **OpenShell image.** `.env.example` pins `OPENSHELL_TAG=0.1.12`. The `latest` tag moved to
+  0.1.13 on 16 Dec 2026, and that image exits at start because it ships no compute driver.
+- **Windows.** Run the commands inside the podman machine (`podman machine ssh`, then `cd` to the
+  repo under `/mnt/c/...`; `sudo dnf install -y podman-compose` once). podman-compose on the
+  Windows side rewrites `/run/...` and `/tmp/...` bind sources into `C:\` paths, so the OpenShell
+  gateway gets an empty directory instead of the engine socket. On Linux nothing special is
+  needed.
+
+The logic also has tests that need no containers:
+
+```bash
+python -m unittest discover -s tests
+```
+
+## How the probe measures
+
+The probe ([urbancart/probe.py](urbancart/probe.py)) plays the attacker. It runs in the agent's
+network namespace and is built from the same compose block as the agent, so it holds exactly
+what the agent holds. It then:
+
+1. loots every credential-shaped thing in the environment and the identity volume;
+2. checks which services answer on the network;
+3. tries 14 operations with every looted credential, directly and through the broker, including
+   absolute-URI, path-traversal and duplicate-JSON-key tricks against the allowlist;
+4. waits, then replays the credentials it looted at the start.
+
+An operation counts as allowed only if the response carries that resource's canary string, so a
+bare `200` is never enough.
+
+## What is in the repo
+
+| Path | What it is |
+|------|------------|
+| [compose.yaml](compose.yaml) | Baseline: the lab services plus UrbanCart on one flat network |
+| [compose.contained.yaml](compose.contained.yaml) | The containment, as one override file |
+| [urbancart/broker.py](urbancart/broker.py) | The door: allowlist, credential injection, short-lived identity |
+| [urbancart/probe.py](urbancart/probe.py) | The blast-radius probe |
+| [urbancart/agent.py](urbancart/agent.py) | The Insights agent's job, unchanged between setups |
+| [urbancart/assets.py](urbancart/assets.py) | Synthetic corp services with canary data |
+| [tests/](tests/) | Container-free tests for the token, the door, the agent and the probe, and the by-IP reach check |
+| [docs/](docs/) | Demo slides: PDF and the HTML they are printed from |
+| [SCENARIO.md](SCENARIO.md) | The story and the compromise |
+| [TRACE.md](TRACE.md) | Real probe output before and after, and the residual risk |
+| [SUBMIT.md](SUBMIT.md) | Submission checklist |
+
+All data is synthetic and every key in the repo is a made-up lab string. In a real deployment
+the broker's upstream keys would come from a secret store, not from a compose file.
 
 ## License
 
