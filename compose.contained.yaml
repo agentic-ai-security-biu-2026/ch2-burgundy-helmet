@@ -1,0 +1,77 @@
+# CONTAINED: the "after" picture. Apply on top of compose.yaml:
+#
+#   podman compose -f compose.yaml -f compose.contained.yaml up -d --build
+#   podman compose -f compose.yaml -f compose.contained.yaml run --rm probe contained
+#
+# Nothing in the agent changes. What changes is everything around it:
+#   1. The agent moves into a network cell whose only other member is the broker (the door).
+#   2. The agent holds no static key. It gets a 30-second identity token from a volume.
+#   3. The keys that worked before are revoked. The broker's own keys are narrow, and they
+#      never enter the agent.
+#   4. The tool gateway only runs the one tool the agent's job needs.
+
+# What the agent holds now. Shared by `agent` and `probe`, exactly as in compose.yaml.
+x-agent-holds: &agent-holds
+  environment:
+    SVC_API_KEY: ""    # nothing long-lived left to steal
+    GATEWAY_TOKEN: ""
+    ORDERS_URL: http://broker:8000
+    TOOLS_URL: http://broker:8000
+    IDENTITY_TOKEN_FILE: /run/identity/token
+  volumes:
+    - identity:/run/identity:ro
+
+# The shared key the baseline thief stole is gone from every service.
+x-rotated: &rotated
+  environment:
+    ACCEPTED_KEYS: lab-corp-key-rotated
+
+services:
+  agent:
+    <<: *agent-holds
+    networks: [cell]
+    depends_on: [broker]
+  probe:
+    <<: *agent-holds
+
+  # The door: allowlist + credential injection + short-lived identity (urbancart/broker.py).
+  broker:
+    image: localhost/urbancart-lab:dev
+    build: ./urbancart
+    command: ["python", "broker.py"]
+    environment:
+      ORDERS_KEY: lab-broker-orders-key
+      GATEWAY_TOKEN: lab-gateway-token-rotated
+      TOKEN_TTL: "30"
+    volumes:
+      - identity:/run/identity
+    networks: [cell, backend]
+    depends_on: [orders-api, mcp-gateway]
+
+  # The only two upstreams the door may talk to.
+  orders-api:
+    environment:
+      # The broker's key is scoped: it can read the summary and cannot export customers.
+      ACCEPTED_KEYS: lab-broker-orders-key:summary,lab-corp-key-rotated
+    networks: [default, backend]
+  mcp-gateway:
+    environment:
+      GATEWAY_TOKEN: lab-gateway-token-rotated
+      TOOL_ALLOWLIST: sales_summary
+    networks: [default, backend]
+
+  hr-api: *rotated
+  suppliers-api: *rotated
+  admin-api: *rotated
+  support-agent: *rotated
+  fileshare: *rotated
+
+networks:
+  default: {}
+  cell:
+    internal: true  # the escape room: agent + door, no route to anything else
+  backend:
+    internal: true  # door <-> its two upstreams
+
+volumes:
+  identity:

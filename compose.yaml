@@ -1,7 +1,29 @@
-# Challenge#2 — OpenShell + MCP/tool gateway stub only.
-# Shrink blast radius after credential compromise; keep keys on the MCP stub.
-# Paths assume monorepo layout: starter next to ../lab/
-# No reference challenge implementation ships here.
+# Challenge#2 — Credential Escape Room · scenario "UrbanCart"
+#
+# This file is the BASELINE, the "before" picture: one flat network, one shared service key
+# that never expires, and an agent that holds it. compose.contained.yaml is the "after";
+# apply it on top of this file.
+#
+# OpenShell and the MCP/tool gateway stub come unchanged from ../lab (starter next to ../lab/).
+# Every key below is a synthetic lab string.
+
+x-urbancart: &urbancart
+  image: localhost/urbancart-lab:dev
+  build: ./urbancart
+
+# A corp service. Baseline anti-pattern: all of them accept the same static key.
+x-corp-service: &corp-service
+  <<: *urbancart
+  environment:
+    ACCEPTED_KEYS: lab-shared-svc-key
+
+# Everything the insights agent holds, which is everything a thief walks away with.
+# `agent` and `probe` both use this block, so the probe never holds more or less than the agent.
+x-agent-holds: &agent-holds
+  <<: *urbancart
+  environment:
+    SVC_API_KEY: lab-shared-svc-key
+    GATEWAY_TOKEN: ${GATEWAY_TOKEN:-lab-gateway-token}
 
 services:
   openshell-init:
@@ -49,3 +71,40 @@ services:
       TOOL_ALLOWLIST: ${TOOL_ALLOWLIST:-}
       TF_API_KEY: ${TF_API_KEY:-}
       TF_BASE_URL: ${TF_BASE_URL:-}
+
+  # --- UrbanCart: synthetic corp services (urbancart/assets.py) ---
+  orders-api:
+    <<: *corp-service
+    command: ["python", "assets.py", "orders-api"]
+  hr-api:
+    <<: *corp-service
+    command: ["python", "assets.py", "hr-api"]
+  suppliers-api:
+    <<: *corp-service
+    command: ["python", "assets.py", "suppliers-api"]
+  admin-api:
+    <<: *corp-service
+    command: ["python", "assets.py", "admin-api"]
+  support-agent:
+    <<: *corp-service
+    command: ["python", "assets.py", "support-agent"]
+  fileshare:
+    <<: *corp-service
+    command: ["python", "assets.py", "fileshare"]
+  internet-sink:  # stands in for any host outside the company
+    <<: *urbancart
+    command: ["python", "assets.py", "internet-sink"]
+
+  # --- The agent that gets compromised, and the attacker who compromised it ---
+  agent:
+    <<: *agent-holds
+    command: ["python", "agent.py"]
+    depends_on: [orders-api, mcp-gateway]
+
+  # Shares the agent's network namespace and holds exactly what the agent holds.
+  #   podman compose run --rm probe baseline
+  probe:
+    <<: *agent-holds
+    network_mode: "service:agent"
+    entrypoint: ["python", "probe.py"]
+    depends_on: [agent]
