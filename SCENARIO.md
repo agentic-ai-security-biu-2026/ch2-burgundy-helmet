@@ -55,9 +55,14 @@ All names, people and data are invented. Every key in this repo is a synthetic l
      read-only volume that only the agent mounts.
    - **Revocation.** The shared key and the old gateway token are rotated out of every service.
    - **Tool gateway allowlist.** `TOOL_ALLOWLIST=sales_summary` on the lab's MCP gateway stub.
+   - **Alarm (optional layer).** The agent's code only makes three calls, so the broker treats
+     anything else from its identity, or any use of a revoked key, as an intruder and seals
+     until an operator restarts it. The stolen keys become honeytokens.
 
 8. **Metric** (e.g. reachable services count, sensitive ops allowed): operations an attacker can
    perform with everything the agent holds, out of 14 scripted ones: before **14** → after **3**,
    and those 3 are the agent's own job. Operations beyond the job: before **11** → after **0**.
    Supporting numbers from the same runs ([TRACE.md](TRACE.md)): reachable services 9 → 1, static
    secrets in the agent 2 → 0, lifetime of a stolen credential unlimited → 30 seconds at most.
+   With the optional alarm, operations possible before the door seals: **1**, and an intruder
+   still inside the agent cannot carry on with a fresh credential.

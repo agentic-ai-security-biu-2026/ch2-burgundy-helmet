@@ -10,7 +10,7 @@
 | Meital Basael | [Meital1234](https://github.com/Meital1234) |
 | Dvir Hadad | [dvirha9](https://github.com/dvirha9) |
 
-**Demo:** [docs/demo-slides.pdf](docs/demo-slides.pdf) (9 slides: before metric, defense, after,
+**Demo:** [docs/demo-slides.pdf](docs/demo-slides.pdf) (10 slides: before metric, defense, after,
 residual risk)
 
 ## The idea
@@ -28,17 +28,25 @@ The agent's code is identical before and after. Everything that changed is outsi
 The same scripted attack, run from the agent's own position before and after. Full output is
 in [TRACE.md](TRACE.md).
 
-| Metric | Baseline | Contained |
-|--------|----------|-----------|
-| Operations the thief can perform, of 14 | 14 | 3 |
-| ...of those, outside the agent's job | 11 | **0** |
-| The agent's own operations still working | 3 of 3 | 3 of 3 |
-| Services reachable from the agent's position | 9 | 1 (the broker) |
-| Static secrets inside the agent | 2 | 0 |
-| Stolen credential still valid after the wait | yes, no expiry | no, expired within 30 s |
+| Metric | Baseline | Contained | Contained + alarm |
+|--------|----------|-----------|-------------------|
+| Operations the thief can perform, of 14 | 14 | 3 | 1, then the door seals |
+| ...of those, outside the agent's job | 11 | **0** | **0** |
+| The agent's own operations still working | 3 of 3 | 3 of 3 | 3 of 3 until the alarm |
+| Services reachable from the agent's position | 9 | 1 (the broker) | 1 (the broker) |
+| Static secrets inside the agent | 2 | 0 | 0 |
+| Stolen credential still valid after the wait | yes, no expiry | no, expired within 30 s | no |
+| A live intruder can carry on with a fresh credential | yes | yes, the 3 job operations | **no** |
 
 In the contained run the probe sent 150 requests and 147 were refused. The three that got
 through are the agent's job, and the agent kept publishing its report throughout.
+
+The third column is an optional extra, [compose.tripwire.yaml](compose.tripwire.yaml). The
+agent's code only ever makes its three calls, so the broker can treat anything else from the
+agent's identity, or any use of a key that was revoked after the breach, as proof of an intruder.
+It then seals and refuses everything until an operator restarts it. The stolen keys become
+honeytokens, and an intruder who stays inside the agent is cut off at the first wrong move. The
+price is that the agent's own report stops too, which is why this layer is opt-in.
 
 ## Before and after
 
@@ -94,8 +102,13 @@ podman compose -f compose.yaml -f compose.contained.yaml run --rm probe containe
 # The agent still does its job, and the broker logged every refusal
 podman compose -f compose.yaml -f compose.contained.yaml logs agent broker
 
-# Optional: try every other container by IP address from inside the contained agent
+# Optional: try every other container by IP address and by name from inside the contained agent
 bash tests/reach_by_ip.sh
+
+# Optional third layer: the alarm that seals the door at the first wrong move
+podman compose -f compose.yaml -f compose.contained.yaml down
+podman compose -f compose.yaml -f compose.contained.yaml -f compose.tripwire.yaml up -d --build
+podman compose -f compose.yaml -f compose.contained.yaml -f compose.tripwire.yaml run --rm probe tripwire
 ```
 
 `probe contained` exits non-zero unless the agent's three operations still work and nothing
@@ -139,6 +152,7 @@ bare `200` is never enough.
 |------|------------|
 | [compose.yaml](compose.yaml) | Baseline: the lab services plus UrbanCart on one flat network |
 | [compose.contained.yaml](compose.contained.yaml) | The containment, as one override file |
+| [compose.tripwire.yaml](compose.tripwire.yaml) | Optional alarm on top of the containment |
 | [urbancart/broker.py](urbancart/broker.py) | The door: allowlist, credential injection, short-lived identity |
 | [urbancart/probe.py](urbancart/probe.py) | The blast-radius probe |
 | [urbancart/agent.py](urbancart/agent.py) | The Insights agent's job, unchanged between setups |

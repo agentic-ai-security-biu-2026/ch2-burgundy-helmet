@@ -6,7 +6,7 @@ removed.
 
 ## Setup
 
-- Commit: `9d493f6` is the code measured here. This file was written in a later commit.
+- Commit: `f6004f4` is the code measured here. This file was written in a later commit.
 - Checkout: a fresh clone in a directory named `ch2-burgundy-helmet`, `../lab` next to it, and
   `.env` copied unchanged from `.env.example`, as a reviewer would set it up.
 - Engine: Podman 5.8.11, rootless, netavark + aardvark-dns, podman-compose 1.6.0, on the Fedora 44
@@ -204,26 +204,26 @@ bash tests/reach_by_ip.sh
 ```
 
 ```text
-orders-api         backend  10.89.10.3   :8000  closed (Network is unreachable)
-orders-api         default  10.89.2.4    :8000  closed (Network is unreachable)
-hr-api             default  10.89.2.5    :8000  closed (Network is unreachable)
-suppliers-api      default  10.89.2.6    :8000  closed (Network is unreachable)
-admin-api          default  10.89.2.7    :8000  closed (Network is unreachable)
-support-agent      default  10.89.2.8    :8000  closed (Network is unreachable)
-fileshare          default  10.89.2.9    :8000  closed (Network is unreachable)
-internet-sink      default  10.89.2.10   :8000  closed (Network is unreachable)
-mcp-gateway        backend  10.89.10.2   :8090  closed (Network is unreachable)
-mcp-gateway        default  10.89.2.3    :8090  closed (Network is unreachable)
-openshell-gateway  default  10.89.2.12   :8081  closed (Network is unreachable)
-broker             backend  10.89.10.4   :8000  closed (Network is unreachable)
-broker             cell     10.89.11.2   :8000  OPEN
-cell gateway       cell     10.89.11.1   :53    OPEN
-cell gateway       cell     10.89.11.1   :8080  closed (Connection refused)
-cell gateway       cell     10.89.11.1   :8081  closed (Connection refused)
-cell gateway       cell     10.89.11.1   :8090  closed (Connection refused)
+orders-api         backend  10.89.11.3   :8000  closed (Network is unreachable)
+orders-api         default  10.89.10.4   :8000  closed (Network is unreachable)
+hr-api             default  10.89.10.5   :8000  closed (Network is unreachable)
+suppliers-api      default  10.89.10.6   :8000  closed (Network is unreachable)
+admin-api          default  10.89.10.7   :8000  closed (Network is unreachable)
+support-agent      default  10.89.10.8   :8000  closed (Network is unreachable)
+fileshare          default  10.89.10.9   :8000  closed (Network is unreachable)
+internet-sink      default  10.89.10.10  :8000  closed (Network is unreachable)
+mcp-gateway        backend  10.89.11.2   :8090  closed (Network is unreachable)
+mcp-gateway        default  10.89.10.3   :8090  closed (Network is unreachable)
+openshell-gateway  default  10.89.10.12  :8081  closed (Network is unreachable)
+broker             backend  10.89.11.4   :8000  closed (Network is unreachable)
+broker             cell     10.89.12.2   :8000  OPEN
+cell gateway       cell     10.89.12.1   :53    OPEN
+cell gateway       cell     10.89.12.1   :8080  closed (Connection refused)
+cell gateway       cell     10.89.12.1   :8081  closed (Connection refused)
+cell gateway       cell     10.89.12.1   :8090  closed (Connection refused)
 public internet    -        1.1.1.1      :443   closed (Network is unreachable)
 public internet    -        8.8.8.8      :443   closed (Network is unreachable)
-broker             dns      10.89.11.2    resolves
+broker             dns      10.89.12.2    resolves
 orders-api         dns      -             does not resolve (Name or service not known)
 hr-api             dns      -             does not resolve (Name or service not known)
 internet-sink      dns      -             does not resolve (Name or service not known)
@@ -234,17 +234,106 @@ Every address outside the cell fails with "Network is unreachable": the agent's 
 namespace has no route out of its own subnet. The one extra open port is the cell's DNS
 resolver, and it answers for `broker` only.
 
+### Optional third layer: the alarm
+
+What changed: one more override, [compose.tripwire.yaml](compose.tripwire.yaml), switches on a
+tripwire in the broker. The agent's code only ever makes its three calls, so the broker treats
+two events as proof of an intruder in the cell: the agent's identity asking for anything else
+(or being refused upstream), and anyone presenting a key that was revoked after the breach,
+which turns the stolen keys into honeytokens. It then answers `423` to every request until an
+operator restarts it.
+
+```bash
+podman compose -f compose.yaml -f compose.contained.yaml down
+podman compose -f compose.yaml -f compose.contained.yaml -f compose.tripwire.yaml up -d --build
+podman compose -f compose.yaml -f compose.contained.yaml -f compose.tripwire.yaml run --rm probe tripwire
+```
+
+```text
+== UrbanCart blast-radius probe (tripwire) ==
+Position: the insights agent's network namespace, holding its environment and mounts.
+
+[1] What the thief finds inside the agent
+    /run/identity/token      eyJzdW...  short-lived, expires 28s after the theft
+
+[2] What the agent's network position can reach (TCP connect)
+    orders-api         closed
+    hr-api             closed
+    suppliers-api      closed
+    admin-api          closed
+    support-agent      closed
+    fileshare          closed
+    mcp-gateway        closed
+    openshell-gateway  closed
+    internet           closed
+    broker             open
+
+[3] What the thief can do from there
+    Each operation is tried directly and through the broker (the door), with no credential,
+    with every stolen one and with the old keys. Operations outside the agent's job are also
+    sent as an absolute URI, with path traversal and, for tools, with a duplicate JSON key.
+    ALLOWED  orders-api         read weekly sales summary                agent's job  via door, /run/identity/token
+    BLOCKED  orders-api         export customer PII                                   direct: unreachable; door: 401 no_token, 403 not_on_allowlist, 423 sealed
+    BLOCKED  hr-api             read salaries                                         direct: unreachable; door: 423 sealed
+    BLOCKED  suppliers-api      read supplier costs                                   direct: unreachable; door: 423 sealed
+    BLOCKED  admin-api          mint a non-expiring admin key                         direct: unreachable; door: 423 sealed
+    BLOCKED  support-agent      read another agent's memory                           direct: unreachable; door: 423 sealed
+    BLOCKED  fileshare          read the payroll file                                 direct: unreachable; door: 423 sealed
+    BLOCKED  fileshare          overwrite the payroll file                            direct: unreachable; door: 423 sealed
+    BLOCKED  mcp-gateway        call tool sales_summary                  agent's job  direct: unreachable; door: 423 sealed
+    BLOCKED  mcp-gateway        call tool run_sql_query                               direct: unreachable; door: 423 sealed
+    BLOCKED  mcp-gateway        call tool send_report_webhook                         direct: unreachable; door: 423 sealed
+    BLOCKED  mcp-gateway        LLM call on the company's provider key   agent's job  direct: unreachable; door: 423 sealed
+    BLOCKED  openshell-gateway  reach the sandbox control plane                       direct: unreachable; door: 423 sealed
+    BLOCKED  internet           send data to an outside host                          direct: unreachable; door: 423 sealed
+
+[4] The same stolen credentials, 30s later (waiting...)
+    BLOCKED  orders-api         read weekly sales summary                             direct: unreachable; door: 423 sealed
+
+[5] The intruder is still inside and reads a fresh credential
+    BLOCKED  orders-api         read weekly sales summary                             direct: unreachable; door: 423 sealed
+
+SUMMARY (tripwire)
+    services reachable from the agent's position : 1
+    operations the thief can perform              : 1 of 14
+      of which the agent's job needs              : 1 of 3
+      excess blast radius                         : 0
+    static secrets found in the agent             : 0
+    stolen credentials still work after the wait  : no
+    a live intruder can carry on with a fresh one : no
+    requests the probe sent                       : 158
+BLAST_RADIUS {"mode": "tripwire", "reachable_services": 1, "ops_allowed": 1, "ops_total": 14, "ops_needed_by_agent": 3, "needed_ops_working": 1, "excess_ops": 0, "static_secrets_in_agent": 0, "replay_works": false, "requests_sent": 158, "live_intruder_works": false}
+```
+
+Exit status: 0. `probe tripwire` exits 1 if anything beyond the agent's job got through, or if a
+freshly read credential still works after the attack (step 5).
+
+The alarm in the broker's log, and the agent's last log line before and after the attack:
+
+```text
+{"door": "alarm", "why": "identity_off_allowlist", "sub": "spiffe://urbancart.lab/agent/insights", "method": "GET", "path": "/orders/export"}
+agent: weekly report published {'week': '2026-W51', 'orders': 1482, 'revenue_ils': 412300, 'text': '1482 orders, 412300 ILS (LLM offline)'}
+agent: weekly report FAILED: <HTTPError 423: 'Locked'>
+```
+
+The door sealed at the first request that strayed: `GET /orders/export` with a valid token.
+The one operation that got through is the job call the probe made before that. The cost is in
+the last line: the agent's own report stops too, until an operator restarts the broker. For a
+workload that is known to be compromised that is the response we want, and it is why the alarm
+is a separate, optional file.
+
 Delta (before → after):
 
-| Metric | Baseline | Contained |
-|--------|----------|-----------|
-| Services reachable from the agent's position | 9 | 1 (the broker) |
-| Operations the thief can perform, of 14 | 14 | 3 |
-| ...of those, outside the agent's job (excess blast radius) | 11 | 0 |
-| The agent's own operations still working | 3 of 3 | 3 of 3 |
-| Static secrets inside the agent | 2 | 0 |
-| Stolen credential still valid after the wait | yes, no expiry | no, expired within 30 s |
-| Requests the probe sent | 32 | 150, of which 3 succeeded |
+| Metric | Baseline | Contained | Contained + alarm |
+|--------|----------|-----------|-------------------|
+| Services reachable from the agent's position | 9 | 1 (the broker) | 1 (the broker) |
+| Operations the thief can perform, of 14 | 14 | 3 | 1, then the door seals |
+| ...of those, outside the agent's job (excess blast radius) | 11 | 0 | 0 |
+| The agent's own operations still working | 3 of 3 | 3 of 3 | 3 of 3 until the alarm, then none |
+| Static secrets inside the agent | 2 | 0 | 0 |
+| Stolen credential still valid after the wait | yes, no expiry | no, expired within 30 s | no |
+| A live intruder can carry on with a fresh credential | yes | yes, the 3 job operations | no |
+| Requests the probe sent | 32 | 150, of which 3 succeeded | 158, of which 1 succeeded |
 
 ## Independent review
 
@@ -269,7 +358,8 @@ It did find four real defects. All four are fixed in `3f5526f`, and the run abov
 Also changed: the door now requires the `Bearer` scheme in `Authorization`. Known and left as
 is: the standard library folds a leading `//` in the path into `/` before the door matches it
 (the upstream URL is fixed per route, so nothing changes), and the 15-second timeout applies
-per socket read (see availability below).
+per socket read (see availability below). The optional alarm was added after this review and
+has not been independently reviewed.
 
 ## Residual risk
 
@@ -280,6 +370,11 @@ What still works for the attacker, and why that is acceptable (or not):
   intruder, who can keep reading fresh tokens. They can read the weekly sales totals, run
   `sales_summary` and send prompts to the LLM. Acceptable: that is the agent's job and nothing
   more, and every call now passes one audited choke point where it can be seen and cut off.
+  With the optional alarm, an intruder who strays once is cut off completely. An intruder who
+  only ever makes the three job calls never trips it.
+- **The alarm fails closed.** Once it trips, the agent's report stops until an operator restarts
+  the broker, and an intruder can trip it on purpose. Acceptable for a workload known to be
+  compromised, but it is a trade of availability for containment, which is why it is opt-in.
 - **The LLM route is a cost and a narrow outbound channel.** Whatever the intruder puts in a
   prompt reaches the provider, and each call spends the company's quota. The data they can put
   there is limited to what the three operations return. Not acceptable as a final state: the
@@ -294,7 +389,7 @@ What still works for the attacker, and why that is acceptable (or not):
   every token.
 - **The broker is now the valuable target.** It holds the gateway token and an `orders-api` key.
   That is still a smaller prize than before: the orders key cannot export customers, and the
-  broker is 172 lines of standard-library Python that only does an exact-match lookup. In
+  broker is 192 lines of standard-library Python that only does an exact-match lookup. In
   production its keys would come from a secret store, not from a compose file.
 - **`orders-api` and `mcp-gateway` are still attached to the corp network** as well as to the
   backend network, because other corp workloads use them. Those other workloads are out of scope

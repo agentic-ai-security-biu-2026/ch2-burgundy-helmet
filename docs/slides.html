@@ -289,21 +289,44 @@ orders-api         dns      -             does not resolve (Name or service not 
 </section>
 
 <section class="slide" id="s8">
+  <h2>One step further: the room has an alarm</h2>
+  <div class="cols two">
+    <div>
+      <p>The agent's code only ever makes its three calls. So anything else coming from the agent's identity means someone else is driving it.</p>
+      <p>The keys that were revoked after the breach become <strong>honeytokens</strong>: nobody honest still uses them, so presenting one is proof of theft.</p>
+      <p>At the first such request the broker seals and answers 423 to everything, until an operator restarts it.</p>
+    </div>
+    <div>
+      <div class="note">It closes our own first residual risk: an intruder who stays inside the agent and keeps reading fresh tokens is cut off at the first wrong move.</div>
+      <div class="note">The price: the agent's report stops too. For a workload known to be compromised we accept that, and the alarm is an opt-in compose file.</div>
+    </div>
+  </div>
+  <div class="facts three" style="margin-top:22px">
+    <div class="fact"><b>1 of 14</b>operations before the door sealed, and it was a job call</div>
+    <div class="fact"><b>4th request</b>of the probe tripped it: an export with a valid token</div>
+    <div class="fact"><b>0</b>operations for a live intruder holding a fresh token afterwards</div>
+  </div>
+<pre style="font-size:12.4px; margin-top:18px">{"door": "alarm", "why": "identity_off_allowlist", "sub": "spiffe://urbancart.lab/agent/insights", "method": "GET", "path": "/orders/export"}
+agent: weekly report FAILED: &lt;HTTPError 423: 'Locked'&gt;</pre>
+  <div class="foot"><span>Measured with <code>probe tripwire</code>, exit status 0. Optional layer: compose.tripwire.yaml</span><span>8</span></div>
+</section>
+
+<section class="slide" id="s9">
   <h2>What still works for the attacker</h2>
   <table>
     <tr><th>What remains</th><th>Why</th><th>Our verdict</th></tr>
-    <tr><td>The agent's three operations, while the intruder stays inside the agent</td><td>A short TTL kills a copied token. It does not evict a live intruder, who can keep reading fresh ones.</td><td class="verdict">Acceptable: that is the job, through one audited door</td></tr>
+    <tr><td>The agent's three operations, while the intruder stays inside the agent</td><td>A short TTL kills a copied token. It does not evict a live intruder, unless they stray and trip the alarm.</td><td class="verdict">Acceptable: that is the job, through one audited door</td></tr>
     <tr><td>Prompts to the LLM</td><td>They cost quota and are a narrow outbound channel, limited to what the three operations return.</td><td class="verdict">Not acceptable yet: needs a budget and rate limit at the broker</td></tr>
     <tr><td>Arbitrary tool arguments</td><td>The broker checks the path and the gateway checks the tool name. Neither checks <code>args</code>.</td><td class="verdict">Needs a schema check with a real tool</td></tr>
     <tr><td>The broker as a target</td><td>It now holds the upstream keys. The orders key cannot export customers.</td><td class="verdict">Smaller prize, and small code to review</td></tr>
     <tr><td>A bearer token in a file</td><td>It is not attested workload identity. SPIFFE/SPIRE with mTLS is the real version.</td><td class="verdict">Lab shortcut</td></tr>
   </table>
-  <div class="foot"><span>The full list is in TRACE.md under Residual risk</span><span>8</span></div>
+  <div class="foot"><span>The full list is in TRACE.md under Residual risk</span><span>9</span></div>
 </section>
 
-<section class="slide" id="s9">
+<section class="slide" id="s10">
   <h2>Run it yourself in a few minutes</h2>
-<pre style="font-size:17px; line-height:1.55"><span class="dim"># Before: the stolen key reaches everything</span>
+<pre style="font-size:16px; line-height:1.5"><span class="dim"># Before: the stolen key reaches everything</span>
 podman compose up -d --build
 podman compose run --rm probe baseline
 
@@ -312,14 +335,16 @@ podman compose down
 podman compose -f compose.yaml -f compose.contained.yaml up -d --build
 podman compose -f compose.yaml -f compose.contained.yaml run --rm probe contained
 
+<span class="dim"># Optional alarm: add -f compose.tripwire.yaml to the two lines above, and run: probe tripwire</span>
+
 <span class="dim"># The logic alone, no containers</span>
 python -m unittest discover -s tests</pre>
   <div class="facts three" style="margin-top:26px">
     <div class="fact"><b>Offline</b>No API key, no call to the internet, synthetic data only</div>
-    <div class="fact"><b>14 tests</b>cover the token, the door, the agent and the probe without containers</div>
+    <div class="fact"><b>22 tests</b>cover the token, the door, the alarm, the agent and the probe without containers</div>
     <div class="fact"><b>Exit code</b><code>probe contained</code> fails if the room leaks, so it works as a regression check</div>
   </div>
-  <div class="foot"><span>Needs the lab repo cloned next to this one. Details in README.md.</span><span>9</span></div>
+  <div class="foot"><span>Needs the lab repo cloned next to this one. Details in README.md.</span><span>10</span></div>
 </section>
 
 </body>
