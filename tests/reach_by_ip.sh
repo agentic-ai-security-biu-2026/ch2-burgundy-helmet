@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Second opinion on the network cell: from inside the running *contained* agent, try every
-# other container by IP address, the cell's gateway address and two public addresses.
-# A block that only worked by hiding DNS names would show up here as OPEN.
+# other container by IP address, the cell's gateway address and two public addresses, then ask
+# the cell's resolver for a few names. A block that only worked by hiding DNS names would show
+# up here as OPEN.
 #
 #   podman compose -f compose.yaml -f compose.contained.yaml up -d --build
 #   bash tests/reach_by_ip.sh
@@ -35,4 +36,9 @@ rows += [["public internet", "-=" + ip, 443] for ip in ("1.1.1.1", "8.8.8.8")]
 for name, net_ip, port in rows:
     net, ip = net_ip.split("=")
     print("%-18s %-8s %-12s :%-5s %s" % (name, net, ip, port, tcp(ip, int(port))))
+for name in ("broker", "orders-api", "hr-api", "internet-sink", "example.com"):
+    try:
+        print("%-18s %-8s %-12s  %s" % (name, "dns", socket.gethostbyname(name), "resolves"))
+    except OSError as err:
+        print("%-18s %-8s %-12s  %s" % (name, "dns", "-", "does not resolve (%s)" % err.strerror))
 '
