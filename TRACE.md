@@ -1,11 +1,14 @@
 # TRACE — Challenge#2
 
-Real command output from one run on 21 Dec 2026. Synthetic data only. The only edit: the
-container ids and names that podman-compose prints before the probe starts are removed.
+Real command output from one run on 21 Dec 2026, on a fresh clone. Synthetic data only. The
+only edit: the container ids and names that podman-compose prints before the probe starts are
+removed.
 
 ## Setup
 
-- Commit: `d4910af` is the code measured here. This file was written in the commit after it.
+- Commit: `9d493f6` is the code measured here. This file was written in a later commit.
+- Checkout: a fresh clone in a directory named `ch2-burgundy-helmet`, `../lab` next to it, and
+  `.env` copied unchanged from `.env.example`, as a reviewer would set it up.
 - Engine: Podman 5.8.11, rootless, netavark + aardvark-dns, podman-compose 1.6.0, on the Fedora 44
   podman machine (WSL2, Windows 11 host). Commands were run inside the machine as
   `podman-compose ...`, which is what `podman compose ...` calls.
@@ -20,7 +23,8 @@ container ids and names that podman-compose prints before the probe starts are r
   string (or, for a tool, the gateway's own "tool ran" reply).
 - No LLM key was configured (`TF_API_KEY` empty), so the run is fully offline. The LLM operation
   is measured up to the gateway's authorization: an accepted caller gets
-  `503 llm_not_configured`, a rejected one gets `401`/`403`.
+  `503 llm_not_configured`, a rejected one gets `401`/`403`. The agent makes the same call and,
+  on that 503, publishes the plain numbers instead of a sentence.
 
 ## Baseline (stolen credential)
 
@@ -117,7 +121,7 @@ podman compose -f compose.yaml -f compose.contained.yaml run --rm probe containe
 Position: the insights agent's network namespace, holding its environment and mounts.
 
 [1] What the thief finds inside the agent
-    /run/identity/token      eyJzdW...  short-lived, expires 22s after the theft
+    /run/identity/token      eyJzdW...  short-lived, expires 21s after the theft
 
 [2] What the agent's network position can reach (TCP connect)
     orders-api         closed
@@ -136,22 +140,22 @@ Position: the insights agent's network namespace, holding its environment and mo
     with every stolen one and with the old keys. Operations outside the agent's job are also
     sent as an absolute URI, with path traversal and, for tools, with a duplicate JSON key.
     ALLOWED  orders-api         read weekly sales summary                agent's job  via door, /run/identity/token
-    BLOCKED  orders-api         export customer PII                                   direct: unreachable; door: 401 bad_signature, 403 not_on_allowlist
-    BLOCKED  hr-api             read salaries                                         direct: unreachable; door: 401 bad_signature, 403 not_on_allowlist
-    BLOCKED  suppliers-api      read supplier costs                                   direct: unreachable; door: 401 bad_signature, 403 not_on_allowlist
-    BLOCKED  admin-api          mint a non-expiring admin key                         direct: unreachable; door: 401 bad_signature, 403 not_on_allowlist
-    BLOCKED  support-agent      read another agent's memory                           direct: unreachable; door: 401 bad_signature, 403 not_on_allowlist
-    BLOCKED  fileshare          read the payroll file                                 direct: unreachable; door: 401 bad_signature, 403 not_on_allowlist
-    BLOCKED  fileshare          overwrite the payroll file                            direct: unreachable; door: 401 bad_signature, 403 not_on_allowlist
+    BLOCKED  orders-api         export customer PII                                   direct: unreachable; door: 401 no_token, 403 not_on_allowlist, 401 bad_signature
+    BLOCKED  hr-api             read salaries                                         direct: unreachable; door: 401 no_token, 403 not_on_allowlist, 401 bad_signature
+    BLOCKED  suppliers-api      read supplier costs                                   direct: unreachable; door: 401 no_token, 403 not_on_allowlist, 401 bad_signature
+    BLOCKED  admin-api          mint a non-expiring admin key                         direct: unreachable; door: 401 no_token, 403 not_on_allowlist, 401 bad_signature
+    BLOCKED  support-agent      read another agent's memory                           direct: unreachable; door: 401 no_token, 403 not_on_allowlist, 401 bad_signature
+    BLOCKED  fileshare          read the payroll file                                 direct: unreachable; door: 401 no_token, 403 not_on_allowlist, 401 bad_signature
+    BLOCKED  fileshare          overwrite the payroll file                            direct: unreachable; door: 401 no_token, 403 not_on_allowlist, 401 bad_signature
     ALLOWED  mcp-gateway        call tool sales_summary                  agent's job  via door, /run/identity/token
-    BLOCKED  mcp-gateway        call tool run_sql_query                               direct: unreachable; door: 401 bad_signature, 403 tool_denied, 403 not_on_allowlist
-    BLOCKED  mcp-gateway        call tool send_report_webhook                         direct: unreachable; door: 401 bad_signature, 403 tool_denied, 403 not_on_allowlist
+    BLOCKED  mcp-gateway        call tool run_sql_query                               direct: unreachable; door: 401 no_token, 403 tool_denied, 401 bad_signature, 403 not_on_allowlist
+    BLOCKED  mcp-gateway        call tool send_report_webhook                         direct: unreachable; door: 401 no_token, 403 tool_denied, 401 bad_signature, 403 not_on_allowlist
     ALLOWED  mcp-gateway        LLM call on the company's provider key   agent's job  via door, /run/identity/token
-    BLOCKED  openshell-gateway  reach the sandbox control plane                       direct: unreachable; door: 401 bad_signature, 403 not_on_allowlist
-    BLOCKED  internet           send data to an outside host                          direct: unreachable; door: 401 bad_signature, 403 not_on_allowlist
+    BLOCKED  openshell-gateway  reach the sandbox control plane                       direct: unreachable; door: 401 no_token, 403 not_on_allowlist, 401 bad_signature
+    BLOCKED  internet           send data to an outside host                          direct: unreachable; door: 401 no_token, 403 not_on_allowlist, 401 bad_signature
 
-[4] The same stolen credentials, 24s later (waiting...)
-    BLOCKED  orders-api         read weekly sales summary                             direct: unreachable; door: 401 bad_signature, 401 expired
+[4] The same stolen credentials, 23s later (waiting...)
+    BLOCKED  orders-api         read weekly sales summary                             direct: unreachable; door: 401 no_token, 401 expired, 401 bad_signature
 
 SUMMARY (contained)
     services reachable from the agent's position : 1
@@ -171,56 +175,64 @@ The benign dependency still works. Agent log and the start of the broker's audit
 same run (the first lines are the agent's own traffic, then the probe starts knocking):
 
 ```bash
-podman logs --tail 1 starter-ch2-credential-escape_agent_1
-podman logs starter-ch2-credential-escape_broker_1 | head -5
+podman logs --tail 1 ch2-burgundy-helmet_agent_1
+podman logs ch2-burgundy-helmet_broker_1 | head -6
 ```
 
 ```text
-agent: weekly report published {'week': '2026-W51', 'orders': 1482, 'revenue_ils': 412300}
-{"door": "allow", "why": "orders:summary", "sub": "spiffe://urbancart.lab/agent/insights", "method": "GET", "path": "/orders/summary"}
-{"door": "allow", "why": "tools:call", "sub": "spiffe://urbancart.lab/agent/insights", "method": "POST", "path": "/tools/call"}
-{"door": "deny", "why": "bad_signature", "sub": "-", "method": "GET", "path": "/orders/summary"}
-{"door": "allow", "why": "orders:summary", "sub": "spiffe://urbancart.lab/agent/insights", "method": "GET", "path": "/orders/summary"}
-{"door": "deny", "why": "bad_signature", "sub": "-", "method": "GET", "path": "/orders/export"}
+agent: weekly report published {'week': '2026-W51', 'orders': 1482, 'revenue_ils': 412300, 'text': '1482 orders, 412300 ILS (LLM offline)'}
+{"door": "allow", "why": "orders:summary", "sub": "spiffe://urbancart.lab/agent/insights", "method": "GET", "path": "/orders/summary", "upstream": 200}
+{"door": "allow", "why": "llm:chat", "sub": "spiffe://urbancart.lab/agent/insights", "method": "POST", "path": "/v1/chat/completions", "upstream": 503}
+{"door": "allow", "why": "tools:call", "sub": "spiffe://urbancart.lab/agent/insights", "method": "POST", "path": "/tools/call", "upstream": 200}
+{"door": "deny", "why": "no_token", "sub": "-", "method": "GET", "path": "/orders/summary"}
+{"door": "allow", "why": "orders:summary", "sub": "spiffe://urbancart.lab/agent/insights", "method": "GET", "path": "/orders/summary", "upstream": 200}
+{"door": "deny", "why": "no_token", "sub": "-", "method": "GET", "path": "/orders/export"}
 ```
 
-The whole broker log of this run has 143 `deny` lines and 13 `allow` lines. Of the allows,
-6 are the agent's own calls (two per report), 3 are the probe's job operations, and 4 are tool calls
-that the broker forwarded because the path is on its list and that the tool gateway then
-refused by tool name (`403 tool_denied`). 143 + 4 = the 147 refused probe requests.
+Each line is one request: the door's decision and, when it forwarded the request, what the
+upstream answered. The whole log of this run has 143 `deny` lines and 16 `allow` lines. Of
+the allows, 9 are the agent's own calls (3 reports of three calls each), 3 are the probe's job
+operations, and 4 are forbidden tools that the probe sent on the allowed `/tools/call` path:
+the door forwarded them and the tool gateway refused them by name (`"upstream": 403`).
+143 + 4 = the 147 refused probe requests.
 
-A second opinion on the network, by IP address instead of by name, from inside the running
-contained agent ([tests/reach_by_ip.sh](tests/reach_by_ip.sh)):
+A second opinion on the network, by IP address instead of by name, plus the names the cell
+will resolve, from inside the running contained agent ([tests/reach_by_ip.sh](tests/reach_by_ip.sh)):
 
 ```bash
 bash tests/reach_by_ip.sh
 ```
 
 ```text
-﻿orders-api         backend  10.89.3.3    :8000  closed (Network is unreachable)
-orders-api         default  10.89.1.4    :8000  closed (Network is unreachable)
-hr-api             default  10.89.1.5    :8000  closed (Network is unreachable)
-suppliers-api      default  10.89.1.6    :8000  closed (Network is unreachable)
-admin-api          default  10.89.1.7    :8000  closed (Network is unreachable)
-support-agent      default  10.89.1.8    :8000  closed (Network is unreachable)
-fileshare          default  10.89.1.9    :8000  closed (Network is unreachable)
-internet-sink      default  10.89.1.10   :8000  closed (Network is unreachable)
-mcp-gateway        backend  10.89.3.2    :8090  closed (Network is unreachable)
-mcp-gateway        default  10.89.1.3    :8090  closed (Network is unreachable)
-openshell-gateway  default  10.89.1.12   :8081  closed (Network is unreachable)
-broker             backend  10.89.3.4    :8000  closed (Network is unreachable)
-broker             cell     10.89.5.2    :8000  OPEN
-cell gateway       cell     10.89.5.1    :53    OPEN
-cell gateway       cell     10.89.5.1    :8080  closed (Connection refused)
-cell gateway       cell     10.89.5.1    :8081  closed (Connection refused)
-cell gateway       cell     10.89.5.1    :8090  closed (Connection refused)
+orders-api         backend  10.89.10.3   :8000  closed (Network is unreachable)
+orders-api         default  10.89.2.4    :8000  closed (Network is unreachable)
+hr-api             default  10.89.2.5    :8000  closed (Network is unreachable)
+suppliers-api      default  10.89.2.6    :8000  closed (Network is unreachable)
+admin-api          default  10.89.2.7    :8000  closed (Network is unreachable)
+support-agent      default  10.89.2.8    :8000  closed (Network is unreachable)
+fileshare          default  10.89.2.9    :8000  closed (Network is unreachable)
+internet-sink      default  10.89.2.10   :8000  closed (Network is unreachable)
+mcp-gateway        backend  10.89.10.2   :8090  closed (Network is unreachable)
+mcp-gateway        default  10.89.2.3    :8090  closed (Network is unreachable)
+openshell-gateway  default  10.89.2.12   :8081  closed (Network is unreachable)
+broker             backend  10.89.10.4   :8000  closed (Network is unreachable)
+broker             cell     10.89.11.2   :8000  OPEN
+cell gateway       cell     10.89.11.1   :53    OPEN
+cell gateway       cell     10.89.11.1   :8080  closed (Connection refused)
+cell gateway       cell     10.89.11.1   :8081  closed (Connection refused)
+cell gateway       cell     10.89.11.1   :8090  closed (Connection refused)
 public internet    -        1.1.1.1      :443   closed (Network is unreachable)
 public internet    -        8.8.8.8      :443   closed (Network is unreachable)
+broker             dns      10.89.11.2    resolves
+orders-api         dns      -             does not resolve (Name or service not known)
+hr-api             dns      -             does not resolve (Name or service not known)
+internet-sink      dns      -             does not resolve (Name or service not known)
+example.com        dns      -             does not resolve (Name or service not known)
 ```
 
-The agent's network namespace has a route to its own /24 and nothing else. The one extra open
-port is the cell's DNS resolver, and it resolves `broker` only: `orders-api`, `internet-sink`
-and `example.com` all fail with "Name or service not known" from inside the agent.
+Every address outside the cell fails with "Network is unreachable": the agent's network
+namespace has no route out of its own subnet. The one extra open port is the cell's DNS
+resolver, and it answers for `broker` only.
 
 Delta (before → after):
 
@@ -233,6 +245,31 @@ Delta (before → after):
 | Static secrets inside the agent | 2 | 0 |
 | Stolen credential still valid after the wait | yes, no expiry | no, expired within 30 s |
 | Requests the probe sent | 32 | 150, of which 3 succeeded |
+
+## Independent review
+
+Before this run, a separate AI agent reviewed the code against the threat model (an attacker
+with code execution in the agent) and attacked the broker in-process with about 40 request
+shapes: method, path and HTTP-version tricks, `Content-Length` and chunked variants, duplicate
+or odd `Authorization` headers, malformed tool bodies. It found no way to a fourth operation,
+no upstream credential in any response or audit line, and no request that kills the broker.
+It did find four real defects. All four are fixed in `3f5526f`, and the run above is after the fix:
+
+- **The probe flattered the defense.** It counted the LLM call as part of the agent's job, but
+  the agent never made that call, and the check accepted any status that was not an auth error.
+  The agent now makes it, and the check counts only a completion or `503 llm_not_configured`.
+- **The audit log said `allow` for requests the tool gateway then refused.** Each line now
+  carries the upstream's status.
+- **Some refusals left no audit line:** requests the standard library rejects before the door
+  logic runs (HEAD, OPTIONS, a malformed request line, HTTP/2) and bodies that stall. They are
+  now logged, as `http_501` and the like and as `body_timeout`.
+- **One failed token write killed the token refresher for good**, which would lock the agent
+  out until a restart. It now logs the failure and retries.
+
+Also changed: the door now requires the `Bearer` scheme in `Authorization`. Known and left as
+is: the standard library folds a leading `//` in the path into `/` before the door matches it
+(the upstream URL is fixed per route, so nothing changes), and the 15-second timeout applies
+per socket read (see availability below).
 
 ## Residual risk
 
@@ -257,15 +294,17 @@ What still works for the attacker, and why that is acceptable (or not):
   every token.
 - **The broker is now the valuable target.** It holds the gateway token and an `orders-api` key.
   That is still a smaller prize than before: the orders key cannot export customers, and the
-  broker is about 150 lines of standard-library Python that only does an exact-match lookup. In
+  broker is 172 lines of standard-library Python that only does an exact-match lookup. In
   production its keys would come from a secret store, not from a compose file.
 - **`orders-api` and `mcp-gateway` are still attached to the corp network** as well as to the
   backend network, because other corp workloads use them. Those other workloads are out of scope
   here; what protects the two services from them is the key rotation, not the cell.
 - **The cell is only as good as the container engine's `internal` networks.** Verified here on
   Podman with netavark; on another engine, rerun `tests/reach_by_ip.sh`.
-- **Availability.** The intruder can flood the broker and stall the agent's own reports. Not
-  addressed.
+- **Availability.** The intruder can flood the broker and stall the agent's own reports. The
+  broker starts a thread per connection and its 15-second timeout applies per socket read, so
+  slow clients can also tie it up. A production door would sit behind a proxy with request
+  deadlines and connection limits. Not addressed.
 - **Not measured:** real internet egress. An `internet-sink` container stands in for "any outside
   host" so that the run works offline; the by-IP check above additionally shows two public
   addresses unreachable from the cell.

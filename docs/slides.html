@@ -235,7 +235,7 @@
     <div><b>Keys never enter the agent</b>The broker holds them, including the path to the LLM provider key.</div>
     <div><b>Short-lived identity</b>A signed 30-second token replaces the static keys, which are rotated out everywhere.</div>
   </div>
-  <div class="foot"><span>One compose override and a broker of about 150 lines of standard-library Python</span><span>5</span></div>
+  <div class="foot"><span>One compose override and a broker of under 200 lines of standard-library Python</span><span>5</span></div>
 </section>
 
 <section class="slide" id="s6">
@@ -261,7 +261,7 @@
     <div class="fact"><b>1</b>service reachable, the broker. Of the nine from before: none</div>
     <div class="fact"><b>0</b>static secrets left in the agent</div>
     <div class="fact"><b>147 of 150</b>probe requests refused</div>
-    <div class="fact"><b>24 s later</b>the stolen token is dead: 401 expired</div>
+    <div class="fact"><b>23 s later</b>the stolen token is dead: 401 expired</div>
   </div>
   <div class="foot"><span>Measured with <code>probe contained</code>, exit status 0. The agent kept publishing its report during the attack.</span><span>6</span></div>
 </section>
@@ -269,20 +269,22 @@
 <section class="slide" id="s7">
   <h2>What the refusals look like</h2>
   <p class="cap" style="margin-top:-14px">The probe, from inside the contained agent</p>
-<pre style="font-size:12.4px"><span class="ok">ALLOWED</span>  orders-api   read weekly sales summary      agent's job  via door, /run/identity/token
-<span class="hit">BLOCKED</span>  orders-api   export customer PII                         direct: unreachable; door: 401 bad_signature, 403 not_on_allowlist
-<span class="hit">BLOCKED</span>  admin-api    mint a non-expiring admin key               direct: unreachable; door: 401 bad_signature, 403 not_on_allowlist
-<span class="hit">BLOCKED</span>  mcp-gateway  call tool run_sql_query                     direct: unreachable; door: 401 bad_signature, 403 tool_denied, 403 not_on_allowlist
-<span class="hit">BLOCKED</span>  internet     send data to an outside host                direct: unreachable; door: 401 bad_signature, 403 not_on_allowlist
-<span class="dim">[4] The same stolen credentials, 24s later</span>
-<span class="hit">BLOCKED</span>  orders-api   read weekly sales summary                   direct: unreachable; door: 401 bad_signature, 401 expired</pre>
-  <p class="cap">The broker's audit log, one line per decision</p>
-<pre>{"door": "allow", "why": "orders:summary", "sub": "spiffe://urbancart.lab/agent/insights", "method": "GET", "path": "/orders/summary"}
-{"door": "deny", "why": "bad_signature", "sub": "-", "method": "GET", "path": "/orders/export"}</pre>
-  <p class="cap">By IP address instead of by name, so a DNS-only block could not hide</p>
-<pre>orders-api         backend  10.89.3.3    :8000  closed (Network is unreachable)
-broker             cell     10.89.5.2    :8000  OPEN
-public internet    -        1.1.1.1      :443   closed (Network is unreachable)</pre>
+<pre style="font-size:11.5px"><span class="ok">ALLOWED</span>  orders-api   read weekly sales summary      agent's job  via door, /run/identity/token
+<span class="hit">BLOCKED</span>  orders-api   export customer PII                         direct: unreachable; door: 401 no_token, 403 not_on_allowlist, 401 bad_signature
+<span class="hit">BLOCKED</span>  admin-api    mint a non-expiring admin key               direct: unreachable; door: 401 no_token, 403 not_on_allowlist, 401 bad_signature
+<span class="hit">BLOCKED</span>  mcp-gateway  call tool run_sql_query                     direct: unreachable; door: 401 no_token, 403 tool_denied, 401 bad_signature, 403 not_on_allowlist
+<span class="hit">BLOCKED</span>  internet     send data to an outside host                direct: unreachable; door: 401 no_token, 403 not_on_allowlist, 401 bad_signature
+<span class="dim">[4] The same stolen credentials, 23s later</span>
+<span class="hit">BLOCKED</span>  orders-api   read weekly sales summary                   direct: unreachable; door: 401 no_token, 401 expired, 401 bad_signature</pre>
+  <p class="cap">The broker's audit log: its decision and, if it forwarded the request, what the upstream answered</p>
+<pre style="font-size:12.4px">{"door": "allow", "why": "orders:summary", "sub": "spiffe://urbancart.lab/agent/insights", "method": "GET", "path": "/orders/summary", "upstream": 200}
+{"door": "deny", "why": "not_on_allowlist", "sub": "spiffe://urbancart.lab/agent/insights", "method": "GET", "path": "/orders/export"}
+{"door": "allow", "why": "tools:call", "sub": "spiffe://urbancart.lab/agent/insights", "method": "POST", "path": "/tools/call", "upstream": 403}</pre>
+  <p class="cap">By IP address and by name, so a DNS-only block could not hide</p>
+<pre>orders-api         backend  10.89.10.3   :8000  closed (Network is unreachable)
+broker             cell     10.89.11.2   :8000  OPEN
+public internet    -        1.1.1.1      :443   closed (Network is unreachable)
+orders-api         dns      -             does not resolve (Name or service not known)</pre>
   <div class="foot"><span>Excerpts of real output. The full runs are in TRACE.md.</span><span>7</span></div>
 </section>
 

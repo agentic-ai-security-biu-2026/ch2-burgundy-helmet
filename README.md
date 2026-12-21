@@ -79,7 +79,7 @@ of this one (`../lab`). No API key is needed, and once the images are built noth
 the internet. [GUIDE.md](GUIDE.md) has the event's full setup notes.
 
 ```bash
-cp .env.example .env    # Podman rootless: check DOCKER_SOCKET (/run/user/$UID/podman/podman.sock)
+cp .env.example .env    # Podman rootless: DOCKER_SOCKET must name your uid (`id -u`), default 1000
 
 # Before: the stolen key reaches everything
 podman compose up -d --build
