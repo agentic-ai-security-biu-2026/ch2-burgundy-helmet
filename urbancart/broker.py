@@ -13,6 +13,11 @@ Three controls, all of them outside the agent:
 
 Every request that reaches the door leaves one JSON line on stdout: the door's decision and, for
 a forwarded request, the upstream's status.
+
+Optional fourth control, the alarm (TRIPWIRE=on, see compose.tripwire.yaml): the agent's code
+only ever makes the calls in ROUTES. So if its identity asks for anything else, or anyone
+presents a key that was revoked after the breach (a honeytoken), an intruder is inside the cell.
+The door then seals and refuses everything until an operator restarts it.
 """
 from __future__ import annotations
 
@@ -39,6 +44,9 @@ AUDIENCE = "urbancart-broker"
 TTL = int(os.environ.get("TOKEN_TTL", "30"))
 MAX_BODY = 64 * 1024
 _KEY = secrets.token_bytes(32)
+TRIPWIRE = os.environ.get("TRIPWIRE", "") == "on"
+HONEYTOKENS = frozenset(filter(None, os.environ.get("HONEYTOKENS", "").split(",")))
+_sealed = threading.Event()
 
 
 def _b64(raw: bytes) -> str:
@@ -113,6 +121,11 @@ class Door(BaseHTTPRequestHandler):
         self._audit("deny", why, subject)
         self._reply(code, json.dumps({"error": why}).encode())
 
+    def _trip(self, why: str, subject: str = "-") -> None:
+        if TRIPWIRE and not _sealed.is_set():
+            _sealed.set()
+            self._audit("alarm", why, subject)
+
     def send_error(self, code: int, message: str | None = None, explain: str | None = None) -> None:
         """The stdlib refuses some requests before _handle runs: a malformed request line, an
         unsupported method (HEAD, OPTIONS, CONNECT...), HTTP/2 or later. Audit those too."""
@@ -120,17 +133,22 @@ class Door(BaseHTTPRequestHandler):
         super().send_error(code, message, explain)
 
     def _handle(self) -> None:
+        if _sealed.is_set():
+            return self._refuse(423, "sealed")
         scheme, _, token = self.headers.get("Authorization", "").partition(" ")
         try:
             if scheme.lower() != "bearer":
                 raise ValueError("no_token")
             claims = verify(token)
         except (ValueError, KeyError, TypeError) as exc:
+            if token in HONEYTOKENS:
+                self._trip("revoked_key_presented")
             known = ("no_token", "bad_signature", "wrong_audience", "expired")
             return self._refuse(401, str(exc) if str(exc) in known else "bad_token")
         # self.path is the target as sent, except that the stdlib folds a leading "//" into "/".
         route = ROUTES.get((self.command, self.path))
         if route is None:
+            self._trip("identity_off_allowlist", claims["sub"])
             return self._refuse(403, "not_on_allowlist", claims["sub"])
         scope, upstream, credential_env = route
         if scope not in claims["scope"]:
@@ -161,6 +179,8 @@ class Door(BaseHTTPRequestHandler):
             status, data = 502, b'{"error": "upstream_unreachable"}'
         # "allow" is the door's decision; the upstream can still refuse (a tool off its list).
         self._audit("allow", scope, claims["sub"], upstream=status)
+        if status == 403:  # e.g. the tool gateway refusing a tool the agent never calls
+            self._trip("upstream_refused", claims["sub"])
         self._reply(status, data)
 
     do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = _handle  # noqa: N815

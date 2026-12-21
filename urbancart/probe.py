@@ -6,6 +6,8 @@ exactly what the agent reaches. The attack is the same in both modes; only the r
 
     probe.py baseline     measure, always exit 0
     probe.py contained    measure, exit 1 unless only the agent's own job is still possible
+    probe.py tripwire     for the optional alarm: also checks that the door has sealed behind the
+                          attack, so that even a freshly read credential no longer works
 """
 from __future__ import annotations
 
@@ -191,8 +193,9 @@ def try_op(op: Op, creds: dict[str, str | None], reach: dict[str, bool], door: s
 
 
 def measure(env: dict[str, str], replay_wait: int | None = None,
-            on_attack: Callable[[dict], None] | None = None) -> dict:
-    """Run the whole attack and return the findings. `on_attack` sees them before the replay wait."""
+            on_attack: Callable[[dict], None] | None = None, recheck: bool = False) -> dict:
+    """Run the whole attack and return the findings. `on_attack` sees them before the replay wait.
+    `recheck` adds a last step: the intruder, still inside, reads a fresh credential and retries."""
     stolen_at = int(time.time())
     stolen = loot(env)  # the snapshot the thief walks away with
     with ThreadPoolExecutor() as pool:
@@ -234,6 +237,10 @@ def measure(env: dict[str, str], replay_wait: int | None = None,
         "replay_works": replay[0],
         "requests_sent": sum(sent for *_, sent in tried) + replay_sent,
     }
+    if recheck:
+        *found["live"], live_sent = try_op(OPS[0], creds(loot(env)), reach, door)
+        found["summary"]["live_intruder_works"] = found["live"][0]
+        found["summary"]["requests_sent"] += live_sent
     return found
 
 
@@ -270,6 +277,11 @@ def report_outcome(mode: str, found: dict) -> None:
     ok, detail = found["replay"]
     print(f"    {'ALLOWED' if ok else 'BLOCKED'}  {OPS[0].asset:<18} {OPS[0].what:<40} {'':<12} {detail}")
 
+    if "live" in found:
+        ok, detail = found["live"]
+        print("\n[5] The intruder is still inside and reads a fresh credential")
+        print(f"    {'ALLOWED' if ok else 'BLOCKED'}  {OPS[0].asset:<18} {OPS[0].what:<40} {'':<12} {detail}")
+
     print(f"\nSUMMARY ({mode})")
     print(f"    services reachable from the agent's position : {summary['reachable_services']}")
     print(f"    operations the thief can perform              : {summary['ops_allowed']} of {summary['ops_total']}")
@@ -278,6 +290,9 @@ def report_outcome(mode: str, found: dict) -> None:
     print(f"      excess blast radius                         : {summary['excess_ops']}")
     print(f"    static secrets found in the agent             : {summary['static_secrets_in_agent']}")
     print(f"    stolen credentials still work after the wait  : {'yes' if summary['replay_works'] else 'no'}")
+    if "live_intruder_works" in summary:
+        carries_on = "yes" if summary["live_intruder_works"] else "no"
+        print(f"    a live intruder can carry on with a fresh one : {carries_on}")
     print(f"    requests the probe sent                       : {summary['requests_sent']}")
     print("BLAST_RADIUS " + json.dumps({"mode": mode, **summary}))
 
@@ -290,18 +305,30 @@ def contained(summary: dict) -> bool:
             and not summary["replay_works"])
 
 
+def sealed(summary: dict) -> bool:
+    """The alarm worked: nothing beyond the job got through, and the door is shut behind the attack.
+    The agent's own job stops too; that is the price of evicting a live intruder."""
+    return (summary["excess_ops"] == 0
+            and summary["static_secrets_in_agent"] == 0
+            and not summary["replay_works"]
+            and summary["live_intruder_works"] is False)
+
+
 def main(argv: list[str]) -> int:
-    if len(argv) != 2 or argv[1] not in ("baseline", "contained"):
+    if len(argv) != 2 or argv[1] not in ("baseline", "contained", "tripwire"):
         print(__doc__)  # `compose up` starts this service without arguments: nothing to do
         return 0
     mode = argv[1]
     TARGETS.update(json.loads(os.environ.get("PROBE_TARGETS", "{}")))  # for tests outside compose
     print(f"== UrbanCart blast-radius probe ({mode}) ==")
     print("Position: the insights agent's network namespace, holding its environment and mounts.")
-    found = measure(dict(os.environ), on_attack=report_attack)
+    found = measure(dict(os.environ), on_attack=report_attack, recheck=mode == "tripwire")
     report_outcome(mode, found)
     if mode == "contained" and not contained(found["summary"]):
         print("FAIL: the stolen credential still reaches beyond the agent's job (or the job is broken).")
+        return 1
+    if mode == "tripwire" and not sealed(found["summary"]):
+        print("FAIL: something beyond the agent's job got through, or the door did not seal.")
         return 1
     return 0
 

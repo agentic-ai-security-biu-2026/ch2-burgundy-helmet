@@ -1,0 +1,13 @@
+# Optional third layer, the alarm. Apply on top of the other two files:
+#
+#   podman compose -f compose.yaml -f compose.contained.yaml -f compose.tripwire.yaml up -d --build
+#   podman compose -f compose.yaml -f compose.contained.yaml -f compose.tripwire.yaml run --rm probe tripwire
+#
+# The agent's code only makes three calls. If its identity asks the broker for anything else, or
+# anyone presents a key that was revoked after the breach, the broker seals: every request gets
+# 423 until an operator restarts it. The old stolen keys become honeytokens.
+services:
+  broker:
+    environment:
+      TRIPWIRE: "on"
+      HONEYTOKENS: lab-shared-svc-key,lab-gateway-token

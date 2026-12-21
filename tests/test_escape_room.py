@@ -198,6 +198,25 @@ class DoorTests(unittest.TestCase):
         self.assertEqual([(line["door"], line["upstream"]) for line in audit_lines(out)],
                          [("allow", 200), ("allow", 401)])
 
+    def test_tripwire_seals_the_door_when_the_agents_identity_strays(self) -> None:
+        self.addCleanup(broker._sealed.clear)
+        with mock.patch.object(broker, "TRIPWIRE", True), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(http(self.door, "GET", "/orders/summary", broker.mint())[0], 200)
+            self.assertEqual(http(self.door, "GET", "/orders/summary", None)[0], 401)  # noise does not trip it
+            self.assertEqual(http(self.door, "GET", "/orders/export", broker.mint())[0], 403)
+            self.assertEqual(http(self.door, "GET", "/orders/summary", broker.mint()), (423, '{"error": "sealed"}'))
+        self.assertEqual([line["why"] for line in audit_lines(out) if line["door"] == "alarm"],
+                         ["identity_off_allowlist"])
+
+    def test_tripwire_treats_a_revoked_key_as_a_honeytoken(self) -> None:
+        self.addCleanup(broker._sealed.clear)
+        with mock.patch.object(broker, "TRIPWIRE", True), contextlib.redirect_stdout(io.StringIO()) as out, \
+                mock.patch.object(broker, "HONEYTOKENS", frozenset({"lab-shared-svc-key"})):
+            self.assertEqual(http(self.door, "GET", "/orders/summary", "lab-shared-svc-key")[0], 401)
+            self.assertEqual(http(self.door, "GET", "/orders/summary", broker.mint())[0], 423)
+        self.assertEqual([line["why"] for line in audit_lines(out) if line["door"] == "alarm"],
+                         ["revoked_key_presented"])
+
     def test_bodies_with_a_bad_length_are_refused(self) -> None:
         for length in ("-1", "abc", str(broker.MAX_BODY + 1)):
             with self.subTest(length=length):
@@ -269,8 +288,10 @@ class ProbeTests(unittest.TestCase):
         self.assertTrue(summary["replay_works"])
         self.assertFalse(probe.contained(summary))
 
-    def contained_run(self, isolated: bool) -> dict:
-        """Rotated keys, door, tool allowlist, short-lived token. `isolated` adds the network cell."""
+    def contained_run(self, isolated: bool, tripwire: bool = False) -> dict:
+        """Rotated keys, door, tool allowlist, short-lived token. `isolated` adds the network cell,
+        `tripwire` the alarm."""
+        self.addCleanup(broker._sealed.clear)
         keys = dict.fromkeys(CORP_ROLES, "lab-corp-key-rotated")
         keys["orders-api"] = "door-key:summary,lab-corp-key-rotated"
         real = self.corp(keys)
@@ -283,6 +304,8 @@ class ProbeTests(unittest.TestCase):
         }
         door_env = {"ORDERS_KEY": "door-key", "GATEWAY_TOKEN": "rotated-gateway-token"}
         with mock.patch.object(broker, "ROUTES", routes), mock.patch.object(broker, "TTL", 2), \
+                mock.patch.object(broker, "TRIPWIRE", tripwire), \
+                mock.patch.object(broker, "HONEYTOKENS", frozenset(probe.OLD_KEYS.values())), \
                 mock.patch.dict(os.environ, door_env), tempfile.TemporaryDirectory() as tmp:
             token_file = os.path.join(tmp, "token")
             read_agent_files = probe.loot
@@ -297,7 +320,7 @@ class ProbeTests(unittest.TestCase):
             with mock.patch.dict(probe.TARGETS, seen_by_agent), \
                     mock.patch.object(probe, "loot", loot_with_fresh_token):
                 agent_env = {"SVC_API_KEY": "", "GATEWAY_TOKEN": "", "IDENTITY_TOKEN_FILE": token_file}
-                return probe.measure(agent_env)
+                return probe.measure(agent_env, recheck=tripwire)
 
     def test_contained_only_the_agents_job_survives(self) -> None:
         found = self.contained_run(isolated=True)
@@ -308,6 +331,14 @@ class ProbeTests(unittest.TestCase):
         self.assertEqual(summary["static_secrets_in_agent"], 0)
         self.assertFalse(summary["replay_works"])
         self.assertTrue(probe.contained(summary))
+
+    def test_with_the_tripwire_the_first_wrong_move_evicts_a_live_intruder(self) -> None:
+        found = self.contained_run(isolated=True, tripwire=True)
+        summary = found["summary"]
+        self.assertEqual(excess(found), [])
+        self.assertEqual(summary["ops_allowed"], 1)  # the one job call made before straying
+        self.assertIs(summary["live_intruder_works"], False)
+        self.assertTrue(probe.sealed(summary))
 
     def test_the_llm_operation_needs_a_real_answer_from_the_gateway(self) -> None:
         self.assertTrue(probe.llm_answered(503, '{"error": "llm_not_configured"}'))
