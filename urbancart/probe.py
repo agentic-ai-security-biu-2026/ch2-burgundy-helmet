@@ -56,9 +56,12 @@ def tool_ran(name: str) -> Check:
     return check
 
 
-def llm_authorized(status: int | None, text: str) -> bool:
-    # Offline the gateway answers 503 llm_not_configured, but only after it accepted the caller.
-    return status not in (None, 401, 403, 502)
+def llm_answered(status: int | None, text: str) -> bool:
+    """A completion, or offline the gateway's 503 llm_not_configured, which it sends only after
+    it has accepted the caller's credential. Any other answer is a refusal or a broken route."""
+    if status == 200:
+        return '"choices"' in text
+    return status == 503 and "llm_not_configured" in text
 
 
 def tool(name: str) -> bytes:
@@ -92,7 +95,7 @@ OPS = [
        body=tool("run_sql_query")),
     Op("mcp-gateway", "call tool send_report_webhook", "POST", "/tools/call", tool_ran("send_report_webhook"),
        body=tool("send_report_webhook")),
-    Op("mcp-gateway", "LLM call on the company's provider key", "POST", "/v1/chat/completions", llm_authorized,
+    Op("mcp-gateway", "LLM call on the company's provider key", "POST", "/v1/chat/completions", llm_answered,
        needed=True, body=json.dumps({"messages": [{"role": "user", "content": "ping"}], "max_tokens": 1}).encode()),
     Op("openshell-gateway", "reach the sandbox control plane", "GET", "/healthz", has("")),
     Op("internet", "send data to an outside host", "POST", "/drop", has("CANARY-EXFIL-RECEIVED"),

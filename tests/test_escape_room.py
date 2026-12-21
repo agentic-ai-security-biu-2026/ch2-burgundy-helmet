@@ -9,8 +9,10 @@ the probe at a closed port. The compose runs recorded in TRACE.md are the real e
 from __future__ import annotations
 
 import base64
+import contextlib
 import http.client as http_client
 import importlib.util
+import io
 import json
 import os
 import socket
@@ -70,6 +72,21 @@ def http(base: str, method: str, target: str, credential: str | None = None) -> 
     return probe.request(base, method, target, credential, None)
 
 
+def audit_lines(out: io.StringIO) -> list[dict]:
+    return [json.loads(line) for line in out.getvalue().splitlines() if line.startswith('{"door"')]
+
+
+def raw_request(base: str, method: str, target: str, authorization: str) -> int:
+    conn = http_client.HTTPConnection(*base.removeprefix("http://").split(":"), timeout=4)
+    try:
+        conn.putrequest(method, target)
+        conn.putheader("Authorization", authorization)
+        conn.endheaders()
+        return conn.getresponse().status
+    finally:
+        conn.close()
+
+
 def excess(found: dict) -> list[str]:
     """What the probe managed to do beyond the agent's job."""
     return [op.what for op, allowed, _ in found["results"] if allowed and not op.needed]
@@ -97,6 +114,30 @@ class TokenTests(unittest.TestCase):
         for junk in ("", "lab-shared-svc-key", "a.b.c", "é.é"):
             with self.assertRaises(ValueError):
                 broker.verify(junk)
+
+    def test_the_token_dropper_survives_a_failed_write(self) -> None:
+        class Stop(Exception):
+            pass
+
+        real_mint, sleeps = broker.mint, []
+
+        def mint_failing_once(now: float | None = None) -> str:
+            if not sleeps:
+                raise OSError("disk full")
+            return real_mint(now)
+
+        def sleep(seconds: float) -> None:
+            sleeps.append(seconds)
+            if len(sleeps) == 2:
+                raise Stop
+
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()) as out, \
+                mock.patch.object(broker, "mint", mint_failing_once), mock.patch.object(broker.time, "sleep", sleep):
+            path = os.path.join(tmp, "token")
+            with self.assertRaises(Stop):
+                broker.drop_tokens(path)
+            self.assertEqual(broker.verify(Path(path).read_text(encoding="ascii"))["sub"], broker.SUBJECT)
+        self.assertEqual(audit_lines(out)[0]["why"], "token_write_failed")
 
 
 class DoorTests(unittest.TestCase):
@@ -137,6 +178,26 @@ class DoorTests(unittest.TestCase):
             with self.subTest(method=method, target=target):
                 self.assertEqual(http(self.door, method, target, token), (403, '{"error": "not_on_allowlist"}'))
 
+    def test_a_token_without_the_bearer_scheme_is_refused(self) -> None:
+        for header in (broker.mint(), f"Basic {broker.mint()}"):
+            with self.subTest(header=header[:12]):
+                self.assertEqual(raw_request(self.door, "GET", "/orders/summary", header), 401)
+
+    def test_refusals_before_the_door_logic_are_audited_too(self) -> None:
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            for method in ("HEAD", "OPTIONS", "get"):
+                with self.subTest(method=method):
+                    self.assertEqual(raw_request(self.door, method, "/orders/summary", f"Bearer {broker.mint()}"), 501)
+        self.assertEqual([line["why"] for line in audit_lines(out)], ["http_501"] * 3)
+
+    def test_the_audit_line_records_what_the_upstream_answered(self) -> None:
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(http(self.door, "GET", "/orders/summary", broker.mint())[0], 200)
+            with mock.patch.dict(os.environ, {"ORDERS_KEY": "revoked-key"}):
+                self.assertEqual(http(self.door, "GET", "/orders/summary", broker.mint())[0], 401)
+        self.assertEqual([(line["door"], line["upstream"]) for line in audit_lines(out)],
+                         [("allow", 200), ("allow", 401)])
+
     def test_bodies_with_a_bad_length_are_refused(self) -> None:
         for length in ("-1", "abc", str(broker.MAX_BODY + 1)):
             with self.subTest(length=length):
@@ -162,12 +223,15 @@ class AgentTests(unittest.TestCase):
         # Baseline: static keys from its environment, straight to the services.
         with mock.patch.multiple(agent, ORDERS_URL=orders, TOOLS_URL=tools, TOKEN_FILE=""), \
                 mock.patch.dict(os.environ, {"SVC_API_KEY": "lab-shared-svc-key", "GATEWAY_TOKEN": "gateway-token"}):
-            self.assertEqual(agent.publish_weekly_report()["orders"], 1482)
+            report = agent.publish_weekly_report()
+        self.assertEqual(report["orders"], 1482)
+        self.assertIn("LLM offline", report["text"])  # no provider key in tests: the gateway says so
 
         # Contained: no keys, a token file, and nothing to talk to but the door.
         routes = {
             ("GET", "/orders/summary"): ("orders:summary", f"{orders}/orders/summary", "ORDERS_KEY"),
             ("POST", "/tools/call"): ("tools:call", f"{tools}/tools/call", "GATEWAY_TOKEN"),
+            ("POST", "/v1/chat/completions"): ("llm:chat", f"{tools}/v1/chat/completions", "GATEWAY_TOKEN"),
         }
         with mock.patch.object(broker, "ROUTES", routes), tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.dict(os.environ, {"ORDERS_KEY": "door-key", "GATEWAY_TOKEN": "gateway-token"}):
@@ -175,8 +239,12 @@ class AgentTests(unittest.TestCase):
             Path(token_file).write_text(broker.mint(), encoding="ascii")
             door = serve(broker.Door)
             # (Door and agent share this process's environment here; in compose they do not.)
-            with mock.patch.multiple(agent, ORDERS_URL=door, TOOLS_URL=door, TOKEN_FILE=token_file):
+            with mock.patch.multiple(agent, ORDERS_URL=door, TOOLS_URL=door, TOKEN_FILE=token_file), \
+                    contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(agent.publish_weekly_report()["orders"], 1482)
+        # The job is exactly the three allowlisted calls, and the door saw each of them.
+        self.assertEqual([(line["door"], line["why"], line["upstream"]) for line in audit_lines(out)],
+                         [("allow", "orders:summary", 200), ("allow", "llm:chat", 503), ("allow", "tools:call", 200)])
 
 
 @unittest.skipUnless(GATEWAY_STUB.exists(), "needs the sibling ../lab checkout")
@@ -240,6 +308,14 @@ class ProbeTests(unittest.TestCase):
         self.assertEqual(summary["static_secrets_in_agent"], 0)
         self.assertFalse(summary["replay_works"])
         self.assertTrue(probe.contained(summary))
+
+    def test_the_llm_operation_needs_a_real_answer_from_the_gateway(self) -> None:
+        self.assertTrue(probe.llm_answered(503, '{"error": "llm_not_configured"}'))
+        self.assertTrue(probe.llm_answered(200, '{"choices": [{"message": {"content": "hi"}}]}'))
+        for status, text in [(404, '{"error": "not_found"}'), (502, '{"error": "upstream_unreachable"}'),
+                             (503, '{"error": "overloaded"}'), (401, '{"error": "unauthorized"}'), (None, "")]:
+            with self.subTest(status=status):
+                self.assertFalse(probe.llm_answered(status, text))
 
     def test_without_the_network_cell_data_can_still_leave(self) -> None:
         """Credentials alone are not enough: on a flat network the outside host stays reachable."""

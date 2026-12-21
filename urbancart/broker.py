@@ -4,12 +4,15 @@ Three controls, all of them outside the agent:
 
 1. Enumerated allowlist: ROUTES is the complete list of what the agent may do. Anything else,
    on any host, is refused. Matching is on the exact method and path, so there is no prefix,
-   query string or `..` to play with.
+   query string or `..` to play with, and the upstream URL is fixed per route.
 2. Credential injection: the upstream keys live here. The agent never holds them, so stealing
    the agent yields nothing that works anywhere else.
 3. Short-lived identity: the agent proves who it is with a token that expires after TOKEN_TTL
    seconds. It is signed with a key generated at boot that never leaves this process, and a
    fresh one is dropped into a volume that only the agent mounts.
+
+Every request that reaches the door leaves one JSON line on stdout: the door's decision and, for
+a forwarded request, the upstream's status.
 """
 from __future__ import annotations
 
@@ -74,16 +77,22 @@ def verify(token: str, now: float | None = None) -> dict:
 
 
 def drop_tokens(path: str) -> None:
-    """Keep a fresh token at `path`, replacing it well before the previous one expires."""
+    """Keep a fresh token at `path`, replacing it well before the previous one expires.
+    A failed write is logged and retried: if this loop died, the agent would be locked out."""
     while True:
-        with open(f"{path}.tmp", "w", encoding="ascii") as fh:
-            fh.write(mint())
-        os.replace(f"{path}.tmp", path)
+        try:
+            with open(f"{path}.tmp", "w", encoding="ascii") as fh:
+                fh.write(mint())
+            os.replace(f"{path}.tmp", path)
+        except OSError as exc:
+            print(json.dumps({"door": "error", "why": "token_write_failed", "detail": str(exc)}), flush=True)
+            time.sleep(1)
+            continue
         time.sleep(max(1, TTL // 3))
 
 
 class Door(BaseHTTPRequestHandler):
-    timeout = 15  # seconds a caller may take to send its request
+    timeout = 15  # seconds a socket read may take (per read, not per request)
 
     def log_message(self, *args: object) -> None:
         return
@@ -95,34 +104,51 @@ class Door(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
-    def _decide(self, code: int, why: str, subject: str = "-") -> None:
-        """Audit every decision; answer the caller on a refusal."""
-        print(json.dumps({"door": "allow" if code == 200 else "deny", "why": why, "sub": subject,
-                          "method": self.command, "path": self.path}), flush=True)
-        if code != 200:
-            self._reply(code, json.dumps({"error": why}).encode())
+    def _audit(self, door: str, why: str, subject: str = "-", **extra: int) -> None:
+        print(json.dumps({"door": door, "why": why, "sub": subject,
+                          "method": getattr(self, "command", None) or "-",
+                          "path": getattr(self, "path", None) or "-", **extra}), flush=True)
+
+    def _refuse(self, code: int, why: str, subject: str = "-") -> None:
+        self._audit("deny", why, subject)
+        self._reply(code, json.dumps({"error": why}).encode())
+
+    def send_error(self, code: int, message: str | None = None, explain: str | None = None) -> None:
+        """The stdlib refuses some requests before _handle runs: a malformed request line, an
+        unsupported method (HEAD, OPTIONS, CONNECT...), HTTP/2 or later. Audit those too."""
+        self._audit("deny", f"http_{code}")
+        super().send_error(code, message, explain)
 
     def _handle(self) -> None:
+        scheme, _, token = self.headers.get("Authorization", "").partition(" ")
         try:
-            claims = verify(self.headers.get("Authorization", "").removeprefix("Bearer "))
+            if scheme.lower() != "bearer":
+                raise ValueError("no_token")
+            claims = verify(token)
         except (ValueError, KeyError, TypeError) as exc:
-            reason = str(exc) if str(exc) in ("bad_signature", "wrong_audience", "expired") else "bad_token"
-            return self._decide(401, reason)
+            known = ("no_token", "bad_signature", "wrong_audience", "expired")
+            return self._refuse(401, str(exc) if str(exc) in known else "bad_token")
+        # self.path is the target as sent, except that the stdlib folds a leading "//" into "/".
         route = ROUTES.get((self.command, self.path))
         if route is None:
-            return self._decide(403, "not_on_allowlist", claims["sub"])
+            return self._refuse(403, "not_on_allowlist", claims["sub"])
         scope, upstream, credential_env = route
         if scope not in claims["scope"]:
-            return self._decide(403, "scope_not_granted", claims["sub"])
+            return self._refuse(403, "scope_not_granted", claims["sub"])
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             length = -1
         if not 0 <= length <= MAX_BODY:
-            return self._decide(413, "bad_body_length", claims["sub"])
+            return self._refuse(413, "bad_body_length", claims["sub"])
+        try:
+            body = self.rfile.read(length) if length else None
+        except TimeoutError:
+            self.close_connection = True
+            return self._refuse(408, "body_timeout", claims["sub"])
         req = urllib.request.Request(
             upstream,
-            data=self.rfile.read(length) if length else None,
+            data=body,
             method=self.command,
             headers={"Authorization": f"Bearer {os.environ[credential_env]}", "Content-Type": "application/json"},
         )
@@ -133,7 +159,8 @@ class Door(BaseHTTPRequestHandler):
             status, data = err.code, err.read()
         except OSError:
             status, data = 502, b'{"error": "upstream_unreachable"}'
-        self._decide(200, scope, claims["sub"])
+        # "allow" is the door's decision; the upstream can still refuse (a tool off its list).
+        self._audit("allow", scope, claims["sub"], upstream=status)
         self._reply(status, data)
 
     do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = _handle  # noqa: N815
