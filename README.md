@@ -10,7 +10,7 @@
 | Meital Basael | [Meital1234](https://github.com/Meital1234) |
 | Dvir Hadad | [dvirha9](https://github.com/dvirha9) |
 
-**Demo:** [docs/demo-slides.pdf](docs/demo-slides.pdf) (10 slides: before metric, defense, after,
+**Demo:** [docs/demo-slides.pdf](docs/demo-slides.pdf) (11 slides: before metric, defense, after,
 residual risk)
 
 ## The idea
@@ -158,7 +158,7 @@ bare `200` is never enough.
 | [urbancart/agent.py](urbancart/agent.py) | The Insights agent's job, unchanged between setups |
 | [urbancart/assets.py](urbancart/assets.py) | Synthetic corp services with canary data |
 | [tests/](tests/) | Container-free tests for the token, the door, the agent and the probe, and the by-IP reach check |
-| [docs/](docs/) | Demo slides: PDF and the HTML they are printed from |
+| [docs/](docs/) | Demo slides (PDF) |
 | [SCENARIO.md](SCENARIO.md) | The story and the compromise |
 | [TRACE.md](TRACE.md) | Real probe output before and after, and the residual risk |
 | [SUBMIT.md](SUBMIT.md) | Submission checklist |
